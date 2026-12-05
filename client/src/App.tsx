@@ -1,4 +1,4 @@
-import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from 'react';
+import { Component, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
 import { MotionConfig } from 'motion/react';
 import {
   LayoutDashboard,
@@ -13,6 +13,8 @@ import {
   Smartphone,
   WifiOff,
   RefreshCw,
+  ChevronDown,
+  Menu,
 } from 'lucide-react';
 import { api } from './api';
 import { getOfflineSales, syncOfflineSales } from './offlineQueue';
@@ -90,12 +92,32 @@ export function App() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [restockProduct, setRestockProduct] = useState<Product | null>(null);
   const [issueModalOpen, setIssueModalOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const [authScreen, setAuthScreen] = useState<'login' | 'register' | null>(null);
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const [offlineCount, setOfflineCount] = useState(() => getOfflineSales().length);
   const [syncingOffline, setSyncingOffline] = useState(false);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuOpen]);
 
   const bumpRefresh = () => setRefreshKey((k) => k + 1);
 
@@ -194,9 +216,7 @@ export function App() {
     );
   }
 
-  const navItems = user.is_admin
-    ? [...BASE_NAV_ITEMS, { id: 'admin' as const, label: 'Admin', icon: ShieldCheck }]
-    : BASE_NAV_ITEMS;
+  const navItems = BASE_NAV_ITEMS;
 
   return (
     <ErrorBoundary>
@@ -215,7 +235,7 @@ export function App() {
                 </div>
               </div>
 
-              {/* Desktop Navigation + Utility Actions */}
+              {/* Desktop Navigation + Account Menu Dropdown */}
               <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
                 <nav aria-label="Primary" className="hidden items-center gap-1 lg:flex">
                   {navItems.map((item) => {
@@ -240,27 +260,92 @@ export function App() {
                   })}
                 </nav>
 
-                <button
-                  type="button"
-                  onClick={() => setIssueModalOpen(true)}
-                  title="Report an issue"
-                  aria-label="Report an issue"
-                  className="pressable inline-flex min-h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#DCD7CD] bg-white px-2.5 text-xs font-semibold text-[#5A6B64] hover:text-[#142620] sm:min-h-[40px] sm:px-3"
-                >
-                  <MessageSquareWarning className="h-4 w-4 shrink-0 text-[#C25E00]" />
-                  <span>Report</span>
-                </button>
+                {/* Dropdown for Admin, Report, Sign out */}
+                <div ref={menuRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setMenuOpen((v) => !v)}
+                    aria-expanded={menuOpen}
+                    aria-haspopup="menu"
+                    className={`pressable inline-flex min-h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-semibold sm:min-h-[40px] ${
+                      activeTab === 'admin'
+                        ? 'border-[#142620] bg-[#142620] text-white'
+                        : 'border-[#DCD7CD] bg-white text-[#142620] hover:bg-[#FAF8F4]'
+                    }`}
+                  >
+                    <Menu className="h-4 w-4 shrink-0" />
+                    <span>{activeTab === 'admin' ? 'Admin' : 'Menu'}</span>
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 shrink-0 transition-transform ${
+                        menuOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  title="Sign out"
-                  aria-label="Sign out"
-                  className="pressable inline-flex min-h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#DCD7CD] bg-white px-2.5 text-xs font-semibold text-[#5A6B64] hover:text-[#142620] sm:min-h-[40px] sm:px-3"
-                >
-                  <LogOut className="h-4 w-4 shrink-0" />
-                  <span>Sign out</span>
-                </button>
+                  {menuOpen && (
+                    <div
+                      role="menu"
+                      aria-label="Account menu"
+                      className="absolute right-0 z-30 mt-2 w-56 origin-top-right rounded-2xl border border-[#DCD7CD] bg-white p-1.5 shadow-lg"
+                    >
+                      <div className="border-b border-[#EEEAE2] px-3 py-2">
+                        <p className="truncate text-xs font-bold text-[#142620]">
+                          {user.store_name}
+                        </p>
+                        <p className="truncate text-[11px] text-[#5A6B64]">{user.email}</p>
+                      </div>
+
+                      <div className="py-1">
+                        {user.is_admin && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setActiveTab('admin');
+                              setMenuOpen(false);
+                            }}
+                            className={`pressable flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 text-left text-xs font-semibold ${
+                              activeTab === 'admin'
+                                ? 'bg-[#142620] text-white'
+                                : 'text-[#142620] hover:bg-[#FAF8F4]'
+                            }`}
+                          >
+                            <ShieldCheck className="h-4 w-4 shrink-0 text-[#0D7A5F]" />
+                            <span>Admin Portal</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            setIssueModalOpen(true);
+                          }}
+                          className="pressable flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 text-left text-xs font-semibold text-[#142620] hover:bg-[#FAF8F4]"
+                        >
+                          <MessageSquareWarning className="h-4 w-4 shrink-0 text-[#C25E00]" />
+                          <span>Report an issue</span>
+                        </button>
+                      </div>
+
+                      <div className="border-t border-[#EEEAE2] pt-1">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            handleLogout();
+                          }}
+                          className="pressable flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 text-left text-xs font-semibold text-[#B91C1C] hover:bg-red-50"
+                        >
+                          <LogOut className="h-4 w-4 shrink-0" />
+                          <span>Sign out</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
 
