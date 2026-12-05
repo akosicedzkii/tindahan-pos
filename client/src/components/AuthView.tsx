@@ -5,10 +5,12 @@ import type { AuthUser } from '../types';
 
 interface AuthViewProps {
   onAuthenticated: (user: AuthUser) => void;
+  initialMode?: 'login' | 'register';
+  onBack?: () => void;
 }
 
-export function AuthView({ onAuthenticated }: AuthViewProps) {
-  const [mode, setMode] = useState<'login' | 'register' | 'reset'>('login');
+export function AuthView({ onAuthenticated, initialMode = 'login', onBack }: AuthViewProps) {
+  const [mode, setMode] = useState<'login' | 'register' | 'reset'>(initialMode);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [storeName, setStoreName] = useState('');
@@ -88,6 +90,16 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center bg-[#F6F4EF] px-4 py-8 text-[#142620]">
       <div className="w-full max-w-md space-y-6">
+        {onBack && (
+          <button
+            type="button"
+            onClick={onBack}
+            className="pressable inline-flex items-center gap-1.5 text-xs font-semibold text-[#5A6B64] hover:text-[#142620]"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Back to Home
+          </button>
+        )}
         {/* Brand Header */}
         <div className="flex flex-col items-center text-center">
           <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#0D7A5F] text-white">

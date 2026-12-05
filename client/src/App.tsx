@@ -15,6 +15,7 @@ import {
 import { api } from './api';
 import type { AuthUser, Product } from './types';
 import { AuthView } from './components/AuthView';
+import { LandingView } from './components/LandingView';
 import { AdminView } from './components/AdminView';
 import { ReportIssueModal } from './components/ReportIssueModal';
 import { DashboardView } from './components/DashboardView';
@@ -75,6 +76,7 @@ export function App() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [restockProduct, setRestockProduct] = useState<Product | null>(null);
   const [issueModalOpen, setIssueModalOpen] = useState(false);
+  const [authScreen, setAuthScreen] = useState<'login' | 'register' | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -108,6 +110,7 @@ export function App() {
   const handleLogout = async () => {
     await api.auth.logout();
     setUser(null);
+    setAuthScreen(null);
     setActiveTab('dashboard');
   };
 
@@ -123,13 +126,20 @@ export function App() {
     return (
       <ErrorBoundary>
         <MotionConfig reducedMotion="user">
-          <AuthView
-            onAuthenticated={(u) => {
-              setUser(u);
-              setActiveTab('dashboard');
-              bumpRefresh();
-            }}
-          />
+          {authScreen === null ? (
+            <LandingView onOpenAuth={(mode) => setAuthScreen(mode)} />
+          ) : (
+            <AuthView
+              initialMode={authScreen}
+              onBack={() => setAuthScreen(null)}
+              onAuthenticated={(u) => {
+                setUser(u);
+                setAuthScreen(null);
+                setActiveTab('dashboard');
+                bumpRefresh();
+              }}
+            />
+          )}
         </MotionConfig>
       </ErrorBoundary>
     );
