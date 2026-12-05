@@ -1,4 +1,5 @@
 {
+  "id": "/",
   "name": "TindahanPOS — Sari-Sari Store POS & Scanner",
   "short_name": "TindahanPOS",
   "description": "Mobile-first sari-sari store inventory, phone barcode/QR scanner, and utang ledger.",
@@ -25,7 +26,13 @@
       "src": "/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

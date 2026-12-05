@@ -15,6 +15,7 @@ import {
   Download,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
+import { usePwaInstall } from '../usePwaInstall';
 
 interface LandingViewProps {
   onOpenAuth: (mode: 'login' | 'register') => void;
@@ -96,6 +97,8 @@ const FEATURES = [
 ];
 
 export function LandingView({ onOpenAuth }: LandingViewProps) {
+  const { canInstall, installApp } = usePwaInstall();
+
   return (
     <div className="min-h-dvh bg-[#F6F4EF] text-[#142620]">
       {/* Sticky Translucent Header */}
@@ -181,6 +184,16 @@ export function LandingView({ onOpenAuth }: LandingViewProps) {
                 >
                   Sign in to existing store
                 </button>
+                {canInstall && (
+                  <button
+                    type="button"
+                    onClick={installApp}
+                    className="pressable inline-flex min-h-[50px] items-center justify-center gap-2 rounded-xl border border-[#0D7A5F] bg-[#ECFDF5] px-5 text-sm font-bold text-[#0D7A5F] hover:bg-[#D1FAE5]"
+                  >
+                    <Download className="h-4 w-4" />
+                    Install App
+                  </button>
+                )}
               </div>
             </div>
 

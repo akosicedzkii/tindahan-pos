@@ -15,9 +15,11 @@ import {
   RefreshCw,
   ChevronDown,
   Menu,
+  Download,
 } from 'lucide-react';
 import { api } from './api';
 import { getOfflineSales, syncOfflineSales } from './offlineQueue';
+import { usePwaInstall } from './usePwaInstall';
 import type { AuthUser, Product } from './types';
 import { BrandLogo } from './components/BrandLogo';
 import { AuthView } from './components/AuthView';
@@ -100,6 +102,7 @@ export function App() {
   );
   const [offlineCount, setOfflineCount] = useState(() => getOfflineSales().length);
   const [syncingOffline, setSyncingOffline] = useState(false);
+  const { canInstall, installApp } = usePwaInstall();
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -327,6 +330,21 @@ export function App() {
                           <MessageSquareWarning className="h-4 w-4 shrink-0 text-[#C25E00]" />
                           <span>Report an issue</span>
                         </button>
+
+                        {canInstall && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setMenuOpen(false);
+                              installApp();
+                            }}
+                            className="pressable flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 text-left text-xs font-semibold text-[#0D7A5F] hover:bg-[#ECFDF5]"
+                          >
+                            <Download className="h-4 w-4 shrink-0" />
+                            <span>Install App</span>
+                          </button>
+                        )}
                       </div>
 
                       <div className="border-t border-[#EEEAE2] pt-1">

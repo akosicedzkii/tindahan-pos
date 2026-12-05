@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tindahan-pos-v1';
+const CACHE_NAME = 'tindahan-pos-v2';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -30,8 +30,8 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
 
-  // Never cache API calls or non-GET requests
-  if (request.method !== 'GET' || url.pathname.startsWith('/api/')) {
+  // Never cache API calls, non-GET requests, or range-streamed video
+  if (request.method !== 'GET' || url.pathname.startsWith('/api/') || url.pathname === '/demo.mp4') {
     return;
   }
 
@@ -40,8 +40,10 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(request)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          if (res.status === 200) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          }
           return res;
         })
         .catch(() => caches.match('/index.html'))
@@ -56,7 +58,7 @@ self.addEventListener('fetch', (event) => {
         (cached) =>
           cached ||
           fetch(request).then((res) => {
-            if (res.ok) {
+            if (res.ok && res.status === 200) {
               const copy = res.clone();
               caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
             }
