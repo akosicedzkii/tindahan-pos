@@ -1,5 +1,4 @@
 import {
-  Store,
   ScanBarcode,
   ShoppingBag,
   BookOpen,
@@ -9,6 +8,7 @@ import {
   Check,
   ArrowRight,
 } from 'lucide-react';
+import { BrandLogo } from './BrandLogo';
 
 interface LandingViewProps {
   onOpenAuth: (mode: 'login' | 'register') => void;
@@ -60,9 +60,7 @@ export function LandingView({ onOpenAuth }: LandingViewProps) {
       <header className="apple-chrome sticky top-0 z-20 border-b border-[#DCD7CD]/80">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0D7A5F] text-white">
-              <Store className="h-5 w-5" />
-            </div>
+            <BrandLogo className="h-9 w-9" />
             <span className="text-base font-extrabold tracking-tight text-[#142620]">
               TindahanPOS
             </span>

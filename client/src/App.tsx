@@ -7,13 +7,13 @@ import {
   BookOpen,
   QrCode,
   Receipt,
-  Store,
   LogOut,
   ShieldCheck,
   MessageSquareWarning,
 } from 'lucide-react';
 import { api } from './api';
 import type { AuthUser, Product } from './types';
+import { BrandLogo } from './components/BrandLogo';
 import { AuthView } from './components/AuthView';
 import { LandingView } from './components/LandingView';
 import { AdminView } from './components/AdminView';
@@ -157,9 +157,7 @@ export function App() {
           <header className="no-print apple-chrome sticky top-0 z-20 border-b border-[#DCD7CD]/80">
             <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-4 py-3 sm:px-6">
               <div className="flex min-w-0 items-center gap-3">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0D7A5F] text-white">
-                  <Store className="h-5 w-5" />
-                </div>
+                <BrandLogo className="h-9 w-9" />
                 <div className="min-w-0">
                   <h1 className="truncate text-base font-extrabold tracking-tight text-[#142620]">
                     {user.store_name}

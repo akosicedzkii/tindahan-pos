@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Store, Eye, EyeOff, Clock, CheckCircle2, ArrowLeft } from 'lucide-react';
+import { Eye, EyeOff, Clock, CheckCircle2, ArrowLeft } from 'lucide-react';
 import { api } from '../api';
 import type { AuthUser } from '../types';
+import { BrandLogo } from './BrandLogo';
 
 interface AuthViewProps {
   onAuthenticated: (user: AuthUser) => void;
@@ -102,9 +103,7 @@ export function AuthView({ onAuthenticated, initialMode = 'login', onBack }: Aut
         )}
         {/* Brand Header */}
         <div className="flex flex-col items-center text-center">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#0D7A5F] text-white">
-            <Store className="h-6 w-6" />
-          </div>
+          <BrandLogo className="h-12 w-12" />
           <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-[#142620]">
             TindahanPOS
           </h1>
