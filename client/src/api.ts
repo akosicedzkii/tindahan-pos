@@ -1,4 +1,13 @@
-import type { AdminUserRecord, AuthUser, DashboardData, Product, Sale, UtangRecord } from './types';
+import type {
+  AdminDashboardData,
+  AdminUserRecord,
+  AuthUser,
+  DashboardData,
+  IssueReport,
+  Product,
+  Sale,
+  UtangRecord,
+} from './types';
 
 const TOKEN_KEY = 'tindahan_auth_token';
 
@@ -85,6 +94,16 @@ export const api = {
   },
 
   admin: {
+    getDashboard: () => request<AdminDashboardData>('/api/admin/dashboard'),
+    getIssues: (status?: string) => {
+      const qs = status && status !== 'all' ? `?status=${encodeURIComponent(status)}` : '';
+      return request<IssueReport[]>(`/api/admin/issues${qs}`);
+    },
+    updateIssue: (id: number, body: { status: 'open' | 'in_progress' | 'resolved'; admin_note?: string }) =>
+      request<IssueReport>(`/api/admin/issues/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      }),
     getUsers: () => request<AdminUserRecord[]>('/api/admin/users'),
     activateUser: (id: number) =>
       request<{ ok: boolean }>(`/api/admin/users/${id}/activate`, { method: 'POST' }),
@@ -100,6 +119,12 @@ export const api = {
       ),
     deleteUser: (id: number) =>
       request<{ ok: boolean }>(`/api/admin/users/${id}`, { method: 'DELETE' }),
+  },
+
+  issues: {
+    list: () => request<IssueReport[]>('/api/issues'),
+    create: (body: { category: string; subject: string; description: string }) =>
+      request<IssueReport>('/api/issues', { method: 'POST', body: JSON.stringify(body) }),
   },
 
   getDashboard: (params?: { year?: string; month?: string }) => {

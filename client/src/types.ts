@@ -17,6 +17,44 @@ export interface AdminUserRecord {
   active_reset_code: string | null;
 }
 
+export interface IssueReport {
+  id: number;
+  user_id: number;
+  store_name: string;
+  user_email: string;
+  category: string;
+  subject: string;
+  description: string;
+  status: 'open' | 'in_progress' | 'resolved';
+  admin_note: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminDashboardData {
+  total_users: number;
+  active_users: number;
+  pending_users: number;
+  open_resets: number;
+  total_products: number;
+  total_sales_count: number;
+  total_gmv: number;
+  total_profit: number;
+  total_unpaid_utang: number;
+  open_issues: number;
+  in_progress_issues: number;
+  resolved_issues: number;
+  top_stores: {
+    id: number;
+    store_name: string;
+    email: string;
+    product_count: number;
+    sale_count: number;
+    total_revenue: number;
+  }[];
+  recent_issues: IssueReport[];
+}
+
 export interface Product {
   id: number;
   name: string;

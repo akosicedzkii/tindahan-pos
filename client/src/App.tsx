@@ -10,11 +10,13 @@ import {
   Store,
   LogOut,
   ShieldCheck,
+  MessageSquareWarning,
 } from 'lucide-react';
 import { api } from './api';
 import type { AuthUser, Product } from './types';
 import { AuthView } from './components/AuthView';
 import { AdminView } from './components/AdminView';
+import { ReportIssueModal } from './components/ReportIssueModal';
 import { DashboardView } from './components/DashboardView';
 import { PosView } from './components/PosView';
 import { InventoryView } from './components/InventoryView';
@@ -72,6 +74,7 @@ export function App() {
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
   const [refreshKey, setRefreshKey] = useState(0);
   const [restockProduct, setRestockProduct] = useState<Product | null>(null);
+  const [issueModalOpen, setIssueModalOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -182,10 +185,21 @@ export function App() {
 
                 <button
                   type="button"
+                  onClick={() => setIssueModalOpen(true)}
+                  title="Report an issue"
+                  aria-label="Report an issue"
+                  className="pressable inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-[#DCD7CD] bg-white px-2.5 text-xs font-semibold text-[#5A6B64] hover:text-[#142620] sm:px-3"
+                >
+                  <MessageSquareWarning className="h-4 w-4 text-[#C25E00]" />
+                  <span className="hidden sm:inline">Report</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={handleLogout}
                   title="Sign out"
                   aria-label="Sign out"
-                  className="pressable inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-[#DCD7CD] bg-white px-3 text-xs font-semibold text-[#5A6B64] hover:text-[#142620]"
+                  className="pressable inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-[#DCD7CD] bg-white px-2.5 text-xs font-semibold text-[#5A6B64] hover:text-[#142620] sm:px-3"
                 >
                   <LogOut className="h-4 w-4" />
                   <span className="hidden sm:inline">Sign out</span>
@@ -250,6 +264,8 @@ export function App() {
               })}
             </div>
           </nav>
+
+          <ReportIssueModal open={issueModalOpen} onClose={() => setIssueModalOpen(false)} />
         </div>
       </MotionConfig>
     </ErrorBoundary>

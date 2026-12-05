@@ -95,3 +95,17 @@ CREATE TABLE IF NOT EXISTS stock_movements (
   note TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now', '+8 hours'))
 );
+
+CREATE TABLE IF NOT EXISTS issue_reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  store_name TEXT NOT NULL,
+  user_email TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'Bug',
+  subject TEXT NOT NULL,
+  description TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'resolved')),
+  admin_note TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now', '+8 hours')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now', '+8 hours'))
+);

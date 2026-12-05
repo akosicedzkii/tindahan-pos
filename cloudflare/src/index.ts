@@ -354,6 +354,8 @@ app.get('/api/auth/me', async (c) => {
 
 // Auth middleware for all store & admin API routes
 app.use('/api/admin/*', authMiddleware);
+app.use('/api/issues/*', authMiddleware);
+app.use('/api/issues', authMiddleware);
 app.use('/api/dashboard', authMiddleware);
 app.use('/api/products/*', authMiddleware);
 app.use('/api/products', authMiddleware);
@@ -403,7 +405,173 @@ async function authMiddleware(
   await next();
 }
 
+// Client Issue Reporting endpoints
+app.get('/api/issues', async (c) => {
+  const user = c.get('user');
+  const res = await c.env.DB.prepare(
+    'SELECT * FROM issue_reports WHERE user_id = ? ORDER BY id DESC'
+  )
+    .bind(user.id)
+    .all();
+  return c.json(res.results);
+});
+
+app.post('/api/issues', async (c) => {
+  try {
+    const user = c.get('user');
+    const body = await c.req.json();
+    const category = String(body.category || 'Bug').trim();
+    const subject = String(body.subject || '').trim();
+    const description = String(body.description || '').trim();
+
+    if (!subject) return c.json({ error: 'Subject is required' }, 400);
+    if (!description) return c.json({ error: 'Description is required' }, 400);
+
+    const res = await c.env.DB.prepare(
+      `INSERT INTO issue_reports (user_id, store_name, user_email, category, subject, description)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    )
+      .bind(user.id, user.store_name, user.email, category, subject, description)
+      .run();
+
+    const created = await c.env.DB.prepare('SELECT * FROM issue_reports WHERE id = ?')
+      .bind(res.meta.last_row_id)
+      .first();
+    return c.json(created, 201);
+  } catch (err: unknown) {
+    return c.json({ error: err instanceof Error ? err.message : 'Failed to submit issue' }, 500);
+  }
+});
+
 // Admin Portal endpoints
+app.get('/api/admin/dashboard', async (c) => {
+  const actor = c.get('user');
+  if (!actor.is_admin) return c.json({ error: 'Admin access required' }, 403);
+  const db = c.env.DB;
+
+  const userStats = (await db
+    .prepare(
+      `SELECT
+        COUNT(*) AS total_users,
+        COALESCE(SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END), 0) AS active_users,
+        COALESCE(SUM(CASE WHEN is_active = 0 THEN 1 ELSE 0 END), 0) AS pending_users
+       FROM users`
+    )
+    .first<Record<string, number>>()) || { total_users: 0, active_users: 0, pending_users: 0 };
+
+  const resetRow = (await db
+    .prepare(
+      "SELECT COUNT(*) AS open_resets FROM password_resets WHERE used = 0 AND expires_at > datetime('now', '+8 hours')"
+    )
+    .first<{ open_resets: number }>()) || { open_resets: 0 };
+
+  const productRow = (await db
+    .prepare('SELECT COUNT(*) AS total_products FROM products')
+    .first<{ total_products: number }>()) || { total_products: 0 };
+
+  const salesStats = (await db
+    .prepare(
+      `SELECT
+        COUNT(*) AS total_sales_count,
+        COALESCE(SUM(total_amount), 0) AS total_gmv,
+        COALESCE(SUM(total_amount - total_cost), 0) AS total_profit
+       FROM sales WHERE status = 'completed'`
+    )
+    .first<Record<string, number>>()) || { total_sales_count: 0, total_gmv: 0, total_profit: 0 };
+
+  const utangRow = (await db
+    .prepare(
+      "SELECT COALESCE(SUM(total_owed - paid_amount), 0) AS total_unpaid_utang FROM utang_records WHERE status != 'paid'"
+    )
+    .first<{ total_unpaid_utang: number }>()) || { total_unpaid_utang: 0 };
+
+  const issueStats = (await db
+    .prepare(
+      `SELECT
+        COALESCE(SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END), 0) AS open_issues,
+        COALESCE(SUM(CASE WHEN status = 'in_progress' THEN 1 ELSE 0 END), 0) AS in_progress_issues,
+        COALESCE(SUM(CASE WHEN status = 'resolved' THEN 1 ELSE 0 END), 0) AS resolved_issues
+       FROM issue_reports`
+    )
+    .first<Record<string, number>>()) || { open_issues: 0, in_progress_issues: 0, resolved_issues: 0 };
+
+  const topStoresRes = await db
+    .prepare(
+      `SELECT
+        u.id,
+        u.store_name,
+        u.email,
+        (SELECT COUNT(*) FROM products p WHERE p.user_id = u.id) AS product_count,
+        (SELECT COUNT(*) FROM sales s WHERE s.user_id = u.id AND s.status = 'completed') AS sale_count,
+        (SELECT COALESCE(SUM(s.total_amount), 0) FROM sales s WHERE s.user_id = u.id AND s.status = 'completed') AS total_revenue
+       FROM users u
+       WHERE u.is_active = 1
+       ORDER BY total_revenue DESC, sale_count DESC
+       LIMIT 5`
+    )
+    .all();
+
+  const recentIssuesRes = await db
+    .prepare(
+      `SELECT * FROM issue_reports
+       ORDER BY CASE status WHEN 'open' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END, id DESC
+       LIMIT 6`
+    )
+    .all();
+
+  return c.json({
+    ...userStats,
+    ...resetRow,
+    ...productRow,
+    ...salesStats,
+    ...utangRow,
+    ...issueStats,
+    top_stores: topStoresRes.results,
+    recent_issues: recentIssuesRes.results,
+  });
+});
+
+app.get('/api/admin/issues', async (c) => {
+  const actor = c.get('user');
+  if (!actor.is_admin) return c.json({ error: 'Admin access required' }, 403);
+  const status = c.req.query('status') || '';
+
+  const where = status && status !== 'all' ? 'WHERE status = ?' : '';
+  const stmt = c.env.DB.prepare(
+    `SELECT * FROM issue_reports ${where}
+     ORDER BY CASE status WHEN 'open' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END, id DESC`
+  );
+  const res = where ? await stmt.bind(status).all() : await stmt.all();
+  return c.json(res.results);
+});
+
+app.put('/api/admin/issues/:id', async (c) => {
+  const actor = c.get('user');
+  if (!actor.is_admin) return c.json({ error: 'Admin access required' }, 403);
+  const id = Number(c.req.param('id'));
+  const body = await c.req.json();
+  const status = String(body.status || 'open');
+  const adminNote = body.admin_note !== undefined ? String(body.admin_note).trim() : null;
+
+  if (!['open', 'in_progress', 'resolved'].includes(status)) {
+    return c.json({ error: 'Invalid status' }, 400);
+  }
+
+  const existing = await c.env.DB.prepare('SELECT id FROM issue_reports WHERE id = ?')
+    .bind(id)
+    .first();
+  if (!existing) return c.json({ error: 'Issue report not found' }, 404);
+
+  await c.env.DB.prepare(
+    "UPDATE issue_reports SET status = ?, admin_note = ?, updated_at = datetime('now', '+8 hours') WHERE id = ?"
+  )
+    .bind(status, adminNote || null, id)
+    .run();
+
+  const updated = await c.env.DB.prepare('SELECT * FROM issue_reports WHERE id = ?').bind(id).first();
+  return c.json(updated);
+});
+
 app.get('/api/admin/users', async (c) => {
   const actor = c.get('user');
   if (!actor.is_admin) return c.json({ error: 'Admin access required' }, 403);
