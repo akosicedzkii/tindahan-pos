@@ -88,7 +88,64 @@ function generateToken(): string {
   return toHex(crypto.getRandomValues(new Uint8Array(32)));
 }
 
+const CSP_POLICY = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "media-src 'self' blob:",
+  "connect-src 'self'",
+  "worker-src 'self'",
+  "font-src 'self' data:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+
+function applySecurityHeaders(headers: Headers, isHttps: boolean) {
+  headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('X-Frame-Options', 'DENY');
+  headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  headers.set('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
+  headers.set('Content-Security-Policy', CSP_POLICY);
+  if (isHttps) {
+    headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+}
+
+const authRateBuckets = new Map<string, { count: number; resetAt: number }>();
+const resetFailCounts = new Map<string, number>();
+
+function checkRateLimit(key: string, max: number, windowMs: number): boolean {
+  const now = Date.now();
+  const entry = authRateBuckets.get(key);
+  if (!entry || now > entry.resetAt) {
+    authRateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  if (entry.count >= max) return false;
+  entry.count += 1;
+  return true;
+}
+
 const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
+
+app.use('*', async (c, next) => {
+  await next();
+  const isHttps = new URL(c.req.url).protocol === 'https:';
+  applySecurityHeaders(c.res.headers, isHttps);
+});
+
+app.use('/api/auth/*', async (c, next) => {
+  if (c.req.method === 'POST') {
+    const ip = c.req.header('CF-Connecting-IP') || c.req.header('X-Forwarded-For') || 'unknown';
+    const path = new URL(c.req.url).pathname;
+    if (!checkRateLimit(`${ip}:${path}`, 15, 60_000)) {
+      return c.json({ error: 'Too many requests. Please wait a minute and try again.' }, 429);
+    }
+  }
+  await next();
+});
 
 app.get('/api/health', (c) => {
   return c.json({ ok: true, runtime: 'cloudflare-workers', timestamp: new Date().toISOString() });
@@ -159,11 +216,11 @@ app.post('/api/auth/register', async (c) => {
     });
 
     return c.json(
-      { user: { id: userId, email, store_name: storeName, is_admin: true }, token },
+      { user: { id: userId, email, store_name: storeName, is_admin: true } },
       201
     );
-  } catch (err: unknown) {
-    return c.json({ error: err instanceof Error ? err.message : 'Registration failed' }, 500);
+  } catch {
+    return c.json({ error: 'Registration failed' }, 500);
   }
 });
 
@@ -223,10 +280,9 @@ app.post('/api/auth/login', async (c) => {
     const isAdmin = user.is_admin === 1 || user.email === ADMIN_EMAIL;
     return c.json({
       user: { id: user.id, email: user.email, store_name: user.store_name, is_admin: isAdmin },
-      token,
     });
-  } catch (err: unknown) {
-    return c.json({ error: err instanceof Error ? err.message : 'Sign in failed' }, 500);
+  } catch {
+    return c.json({ error: 'Sign in failed' }, 500);
   }
 });
 
@@ -256,6 +312,7 @@ app.post('/api/auth/forgot-password', async (c) => {
       .first<{ id: number }>();
 
     if (user) {
+      resetFailCounts.delete(email);
       const code = generateResetCode();
       await c.env.DB.prepare(
         "UPDATE password_resets SET used = 1 WHERE user_id = ? AND used = 0"
@@ -274,8 +331,8 @@ app.post('/api/auth/forgot-password', async (c) => {
       message:
         'Reset request recorded. Contact the administrator for your 6-character reset code, then enter it below.',
     });
-  } catch (err: unknown) {
-    return c.json({ error: err instanceof Error ? err.message : 'Request failed' }, 500);
+  } catch {
+    return c.json({ error: 'Request failed' }, 500);
   }
 });
 
@@ -308,9 +365,24 @@ app.post('/api/auth/reset-password', async (c) => {
       .first<{ token: string }>();
 
     if (!resetRow) {
+      const fails = (resetFailCounts.get(email) || 0) + 1;
+      resetFailCounts.set(email, fails);
+      if (fails >= 5) {
+        await c.env.DB.prepare(
+          'UPDATE password_resets SET used = 1 WHERE user_id = ? AND used = 0'
+        )
+          .bind(user.id)
+          .run();
+        resetFailCounts.delete(email);
+        return c.json(
+          { error: 'Too many invalid reset attempts. Please request a new reset code.' },
+          429
+        );
+      }
       return c.json({ error: 'Invalid or expired reset code' }, 400);
     }
 
+    resetFailCounts.delete(email);
     const newHash = await hashPassword(newPassword);
     await c.env.DB.batch([
       c.env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(newHash, user.id),
@@ -319,8 +391,8 @@ app.post('/api/auth/reset-password', async (c) => {
     ]);
 
     return c.json({ ok: true, message: 'Password updated! You can now sign in.' });
-  } catch (err: unknown) {
-    return c.json({ error: err instanceof Error ? err.message : 'Password reset failed' }, 500);
+  } catch {
+    return c.json({ error: 'Password reset failed' }, 500);
   }
 });
 
@@ -1751,8 +1823,11 @@ app.delete('/api/services/:id', async (c) => {
 // CSV Export
 function toCsv(headers: string[], rows: Record<string, unknown>[]): string {
   const esc = (v: unknown) => {
-    const s = v === null || v === undefined ? '' : String(v);
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    let s = v === null || v === undefined ? '' : String(v);
+    if (/^[=+\-@\t\r]/.test(s)) {
+      s = `'${s}`;
+    }
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   return [headers.join(','), ...rows.map((r) => headers.map((h) => esc(r[h])).join(','))].join('\n');
 }
@@ -1823,7 +1898,17 @@ app.get('/api/export/:type', async (c) => {
   });
 });
 
-// Serve static SPA assets for all non-API routes
-app.all('*', (c) => c.env.ASSETS.fetch(c.req.raw));
+// Serve static SPA assets for all non-API routes with security headers
+app.all('*', async (c) => {
+  const assetRes = await c.env.ASSETS.fetch(c.req.raw);
+  const headers = new Headers(assetRes.headers);
+  const isHttps = new URL(c.req.url).protocol === 'https:';
+  applySecurityHeaders(headers, isHttps);
+  return new Response(assetRes.body, {
+    status: assetRes.status,
+    statusText: assetRes.statusText,
+    headers,
+  });
+});
 
 export default app;

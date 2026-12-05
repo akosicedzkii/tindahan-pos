@@ -11,39 +11,24 @@ import type {
   UtangRecord,
 } from './types';
 
-const TOKEN_KEY = 'tindahan_auth_token';
-
-export function getStoredToken(): string | null {
-  try {
-    return localStorage.getItem(TOKEN_KEY);
-  } catch {
-    return null;
-  }
-}
-
-export function setStoredToken(token: string | null) {
-  try {
-    if (token) localStorage.setItem(TOKEN_KEY, token);
-    else localStorage.removeItem(TOKEN_KEY);
-  } catch {
-    // ignore storage errors
-  }
+// Clear any legacy localStorage token if present
+try {
+  localStorage.removeItem('tindahan_auth_token');
+} catch {
+  // ignore storage errors
 }
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
-  const token = getStoredToken();
   const res = await fetch(url, {
     credentials: 'same-origin',
     headers: {
       'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(options?.headers || {}),
     },
     ...options,
   });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && !url.startsWith('/api/auth/')) {
-    setStoredToken(null);
     window.dispatchEvent(new CustomEvent('tindahan:unauthorized'));
   }
   if (!res.ok) {
@@ -55,34 +40,21 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 export const api = {
   auth: {
     me: () => request<{ user: AuthUser }>('/api/auth/me'),
-    register: async (body: { email: string; password: string; store_name: string }) => {
-      const res = await request<{
+    register: (body: { email: string; password: string; store_name: string }) =>
+      request<{
         user?: AuthUser;
-        token?: string;
         pending_activation?: boolean;
         message?: string;
       }>('/api/auth/register', {
         method: 'POST',
         body: JSON.stringify(body),
-      });
-      if (res.token) setStoredToken(res.token);
-      return res;
-    },
-    login: async (body: { email: string; password: string }) => {
-      const res = await request<{ user: AuthUser; token: string }>('/api/auth/login', {
+      }),
+    login: (body: { email: string; password: string }) =>
+      request<{ user: AuthUser }>('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify(body),
-      });
-      setStoredToken(res.token);
-      return res;
-    },
-    logout: async () => {
-      try {
-        await request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' });
-      } finally {
-        setStoredToken(null);
-      }
-    },
+      }),
+    logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
     forgotPassword: (email: string) =>
       request<{ ok: boolean; message: string }>('/api/auth/forgot-password', {
         method: 'POST',
@@ -241,10 +213,8 @@ export const api = {
   },
 
   downloadCsv: async (type: 'sales' | 'products' | 'utang' | 'expenses' | 'services') => {
-    const token = getStoredToken();
     const res = await fetch(`/api/export/${type}`, {
       credentials: 'same-origin',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!res.ok) throw new Error('Export failed');
     const blob = await res.blob();
