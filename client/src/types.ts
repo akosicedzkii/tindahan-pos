@@ -3,6 +3,11 @@ export interface AuthUser {
   email: string;
   store_name: string;
   is_admin?: boolean;
+  plan?: 'trial' | 'monthly' | 'lifetime' | null;
+  trial_ends_at?: string | null;
+  trial_days_left?: number | null;
+  trial_expired?: boolean;
+  needs_plan_selection?: boolean;
 }
 
 export interface AdminUserRecord {
@@ -11,6 +16,8 @@ export interface AdminUserRecord {
   store_name: string;
   is_active: number;
   is_admin: number;
+  plan?: 'trial' | 'monthly' | 'lifetime' | null;
+  trial_ends_at?: string | null;
   created_at: string;
   product_count: number;
   sale_count: number;

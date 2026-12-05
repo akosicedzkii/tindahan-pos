@@ -5,6 +5,9 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL,
   is_active INTEGER NOT NULL DEFAULT 0,
   is_admin INTEGER NOT NULL DEFAULT 0,
+  plan TEXT CHECK (plan IN ('trial', 'monthly', 'lifetime')),
+  plan_selected_at TEXT,
+  trial_ends_at TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now', '+8 hours'))
 );
 

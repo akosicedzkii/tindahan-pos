@@ -54,6 +54,11 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(body),
       }),
+    selectPlan: (plan: 'trial' | 'monthly' | 'lifetime') =>
+      request<{ user: AuthUser }>('/api/auth/select-plan', {
+        method: 'POST',
+        body: JSON.stringify({ plan }),
+      }),
     logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
     forgotPassword: (email: string) =>
       request<{ ok: boolean; message: string }>('/api/auth/forgot-password', {

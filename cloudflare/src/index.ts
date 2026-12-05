@@ -11,6 +11,11 @@ type AuthUser = {
   email: string;
   store_name: string;
   is_admin: boolean;
+  plan: 'trial' | 'monthly' | 'lifetime' | null;
+  trial_ends_at: string | null;
+  trial_days_left: number | null;
+  trial_expired: boolean;
+  needs_plan_selection: boolean;
 };
 
 type Variables = {
@@ -19,6 +24,58 @@ type Variables = {
 
 const SESSION_COOKIE = 'tindahan_session';
 const ADMIN_EMAIL = 'martinezcederic@gmail.com';
+
+function buildAuthUser(row: {
+  id: number;
+  email: string;
+  store_name: string;
+  is_admin: number;
+  plan?: string | null;
+  trial_ends_at?: string | null;
+}): AuthUser {
+  const isAdmin = row.is_admin === 1 || row.email === ADMIN_EMAIL;
+  if (isAdmin) {
+    return {
+      id: row.id,
+      email: row.email,
+      store_name: row.store_name,
+      is_admin: true,
+      plan: 'lifetime',
+      trial_ends_at: null,
+      trial_days_left: null,
+      trial_expired: false,
+      needs_plan_selection: false,
+    };
+  }
+
+  const plan = (row.plan as 'trial' | 'monthly' | 'lifetime' | null) ?? null;
+  const trialEndsAt = row.trial_ends_at ?? null;
+  let trialDaysLeft: number | null = null;
+  let trialExpired = false;
+
+  if (plan === 'trial' && trialEndsAt) {
+    // D1 stores PH time (UTC+8) in 'YYYY-MM-DD HH:MM:SS'
+    const endMs = Date.parse(trialEndsAt.replace(' ', 'T') + 'Z');
+    const nowPhMs = Date.now() + 8 * 60 * 60 * 1000;
+    const diffMs = endMs - nowPhMs;
+    if (!Number.isNaN(endMs)) {
+      trialExpired = diffMs <= 0;
+      trialDaysLeft = Math.max(0, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
+    }
+  }
+
+  return {
+    id: row.id,
+    email: row.email,
+    store_name: row.store_name,
+    is_admin: false,
+    plan,
+    trial_ends_at: trialEndsAt,
+    trial_days_left: trialDaysLeft,
+    trial_expired: trialExpired,
+    needs_plan_selection: plan === null,
+  };
+}
 
 function generateResetCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -235,7 +292,7 @@ app.post('/api/auth/login', async (c) => {
     }
 
     const user = await c.env.DB.prepare(
-      'SELECT id, email, store_name, password_hash, is_active, is_admin FROM users WHERE email = ?'
+      'SELECT id, email, store_name, password_hash, is_active, is_admin, plan, trial_ends_at FROM users WHERE email = ?'
     )
       .bind(email)
       .first<{
@@ -245,6 +302,8 @@ app.post('/api/auth/login', async (c) => {
         password_hash: string;
         is_active: number;
         is_admin: number;
+        plan: string | null;
+        trial_ends_at: string | null;
       }>();
 
     if (!user || !(await verifyPassword(password, user.password_hash))) {
@@ -277,9 +336,8 @@ app.post('/api/auth/login', async (c) => {
       maxAge: 60 * 60 * 24 * 30,
     });
 
-    const isAdmin = user.is_admin === 1 || user.email === ADMIN_EMAIL;
     return c.json({
-      user: { id: user.id, email: user.email, store_name: user.store_name, is_admin: isAdmin },
+      user: buildAuthUser(user),
     });
   } catch {
     return c.json({ error: 'Sign in failed' }, 500);
@@ -405,23 +463,100 @@ app.get('/api/auth/me', async (c) => {
   if (!token) return c.json({ error: 'Not authenticated' }, 401);
 
   const row = await c.env.DB.prepare(
-    `SELECT u.id, u.email, u.store_name, u.is_active, u.is_admin
+    `SELECT u.id, u.email, u.store_name, u.is_active, u.is_admin, u.plan, u.trial_ends_at
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.token = ? AND s.expires_at > datetime('now', '+8 hours')`
   )
     .bind(token)
-    .first<{ id: number; email: string; store_name: string; is_active: number; is_admin: number }>();
+    .first<{
+      id: number;
+      email: string;
+      store_name: string;
+      is_active: number;
+      is_admin: number;
+      plan: string | null;
+      trial_ends_at: string | null;
+    }>();
 
   if (!row || row.is_active !== 1) return c.json({ error: 'Session expired' }, 401);
   return c.json({
-    user: {
-      id: row.id,
-      email: row.email,
-      store_name: row.store_name,
-      is_admin: row.is_admin === 1 || row.email === ADMIN_EMAIL,
-    },
+    user: buildAuthUser(row),
   });
+});
+
+app.post('/api/auth/select-plan', async (c) => {
+  const cookieToken = getCookie(c, SESSION_COOKIE);
+  const authHeader = c.req.header('Authorization');
+  const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : null;
+  const token = cookieToken || bearerToken;
+
+  if (!token) return c.json({ error: 'Authentication required' }, 401);
+
+  const row = await c.env.DB.prepare(
+    `SELECT u.id, u.email, u.store_name, u.is_active, u.is_admin, u.plan, u.trial_ends_at
+     FROM sessions s
+     JOIN users u ON u.id = s.user_id
+     WHERE s.token = ? AND s.expires_at > datetime('now', '+8 hours')`
+  )
+    .bind(token)
+    .first<{
+      id: number;
+      email: string;
+      store_name: string;
+      is_active: number;
+      is_admin: number;
+      plan: string | null;
+      trial_ends_at: string | null;
+    }>();
+
+  if (!row || row.is_active !== 1) {
+    return c.json({ error: 'Session expired or account deactivated.' }, 401);
+  }
+
+  const body = await c.req.json().catch(() => ({}));
+  const plan = String(body.plan || '').trim();
+  if (!['trial', 'monthly', 'lifetime'].includes(plan)) {
+    return c.json({ error: 'Invalid plan selected' }, 400);
+  }
+
+  if (plan === 'trial') {
+    if (row.trial_ends_at) {
+      return c.json(
+        {
+          error:
+            'Your 7-day free trial has already been used. Please choose Monthly (₱99/mo) or Lifetime (₱5,000).',
+        },
+        400
+      );
+    }
+    await c.env.DB.prepare(
+      "UPDATE users SET plan = 'trial', plan_selected_at = datetime('now', '+8 hours'), trial_ends_at = datetime('now', '+8 hours', '+7 days') WHERE id = ?"
+    )
+      .bind(row.id)
+      .run();
+  } else {
+    await c.env.DB.prepare(
+      "UPDATE users SET plan = ?, plan_selected_at = datetime('now', '+8 hours') WHERE id = ?"
+    )
+      .bind(plan, row.id)
+      .run();
+  }
+
+  const updated = await c.env.DB.prepare(
+    'SELECT id, email, store_name, is_admin, plan, trial_ends_at FROM users WHERE id = ?'
+  )
+    .bind(row.id)
+    .first<{
+      id: number;
+      email: string;
+      store_name: string;
+      is_admin: number;
+      plan: string | null;
+      trial_ends_at: string | null;
+    }>();
+
+  return c.json({ user: buildAuthUser(updated!) });
 });
 
 // Auth middleware for all store & admin API routes
@@ -443,7 +578,7 @@ app.use('/api/utang', authMiddleware);
 
 async function authMiddleware(
   c: {
-    req: { header: (name: string) => string | undefined };
+    req: { url: string; header: (name: string) => string | undefined };
     env: Bindings;
     set: (key: 'user', val: AuthUser) => void;
     json: (data: unknown, status?: number) => Response;
@@ -461,24 +596,43 @@ async function authMiddleware(
   }
 
   const row = await c.env.DB.prepare(
-    `SELECT u.id, u.email, u.store_name, u.is_active, u.is_admin
+    `SELECT u.id, u.email, u.store_name, u.is_active, u.is_admin, u.plan, u.trial_ends_at
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.token = ? AND s.expires_at > datetime('now', '+8 hours')`
   )
     .bind(token)
-    .first<{ id: number; email: string; store_name: string; is_active: number; is_admin: number }>();
+    .first<{
+      id: number;
+      email: string;
+      store_name: string;
+      is_active: number;
+      is_admin: number;
+      plan: string | null;
+      trial_ends_at: string | null;
+    }>();
 
   if (!row || row.is_active !== 1) {
     return c.json({ error: 'Session expired or account deactivated.' }, 401);
   }
 
-  c.set('user', {
-    id: row.id,
-    email: row.email,
-    store_name: row.store_name,
-    is_admin: row.is_admin === 1 || row.email === ADMIN_EMAIL,
-  });
+  const authUser = buildAuthUser(row);
+  const path = new URL(c.req.url).pathname;
+  const isExempt = path.startsWith('/api/admin') || path.startsWith('/api/issues');
+
+  if (!authUser.is_admin && !isExempt && (authUser.needs_plan_selection || authUser.trial_expired)) {
+    return c.json(
+      {
+        error: authUser.trial_expired
+          ? 'Your 7-day free trial has ended. Please choose Monthly (₱99/mo) or Lifetime (₱5,000).'
+          : 'Please select a plan to continue.',
+        plan_required: true,
+      },
+      402
+    );
+  }
+
+  c.set('user', authUser);
   await next();
 }
 
@@ -660,6 +814,8 @@ app.get('/api/admin/users', async (c) => {
        u.store_name,
        u.is_active,
        u.is_admin,
+       u.plan,
+       u.trial_ends_at,
        u.created_at,
        (SELECT COUNT(*) FROM products p WHERE p.user_id = u.id) AS product_count,
        (SELECT COUNT(*) FROM sales s WHERE s.user_id = u.id AND s.status = 'completed') AS sale_count,
@@ -678,6 +834,31 @@ app.post('/api/admin/users/:id/activate', async (c) => {
   if (!actor.is_admin) return c.json({ error: 'Admin access required' }, 403);
   const id = Number(c.req.param('id'));
   await c.env.DB.prepare('UPDATE users SET is_active = 1 WHERE id = ?').bind(id).run();
+  return c.json({ ok: true });
+});
+
+app.post('/api/admin/users/:id/plan', async (c) => {
+  const actor = c.get('user');
+  if (!actor.is_admin) return c.json({ error: 'Admin access required' }, 403);
+  const id = Number(c.req.param('id'));
+  const body = await c.req.json().catch(() => ({}));
+  const plan = String(body.plan || '').trim();
+  if (!['trial', 'monthly', 'lifetime'].includes(plan)) {
+    return c.json({ error: 'Invalid plan' }, 400);
+  }
+  if (plan === 'trial') {
+    await c.env.DB.prepare(
+      "UPDATE users SET plan = 'trial', plan_selected_at = datetime('now', '+8 hours'), trial_ends_at = datetime('now', '+8 hours', '+7 days') WHERE id = ?"
+    )
+      .bind(id)
+      .run();
+  } else {
+    await c.env.DB.prepare(
+      "UPDATE users SET plan = ?, plan_selected_at = datetime('now', '+8 hours') WHERE id = ?"
+    )
+      .bind(plan, id)
+      .run();
+  }
   return c.json({ ok: true });
 });
 

@@ -447,6 +447,27 @@ export function AdminView() {
                           >
                             {isActive ? 'Active' : 'Pending'}
                           </span>
+                          {!isAdmin && (
+                            <span
+                              className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
+                                u.plan === 'lifetime'
+                                  ? 'bg-[#ECFDF5] text-[#0D7A5F]'
+                                  : u.plan === 'monthly'
+                                    ? 'bg-blue-50 text-[#007DFE]'
+                                    : u.plan === 'trial'
+                                      ? 'bg-amber-50 text-[#C25E00]'
+                                      : 'bg-stone-100 text-[#5A6B64]'
+                              }`}
+                            >
+                              {u.plan === 'lifetime'
+                                ? 'Lifetime ₱5k'
+                                : u.plan === 'monthly'
+                                  ? 'Monthly ₱99'
+                                  : u.plan === 'trial'
+                                    ? `Trial · ends ${u.trial_ends_at?.slice(0, 10) || ''}`
+                                    : 'No Plan Yet'}
+                            </span>
+                          )}
                         </div>
                         <p className="mt-0.5 truncate text-xs font-medium text-[#5A6B64]">{u.email}</p>
                         <p className="tabular-nums mt-1 text-[11px] text-[#7C8B85]">

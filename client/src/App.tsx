@@ -16,6 +16,7 @@ import {
   ChevronDown,
   Menu,
   Download,
+  Clock,
 } from 'lucide-react';
 import { api } from './api';
 import { getOfflineSales, syncOfflineSales } from './offlineQueue';
@@ -26,6 +27,7 @@ import { AuthView } from './components/AuthView';
 import { LandingView } from './components/LandingView';
 import { AdminView } from './components/AdminView';
 import { ReportIssueModal } from './components/ReportIssueModal';
+import { PlanModal } from './components/PlanModal';
 import { DashboardView } from './components/DashboardView';
 import { PosView } from './components/PosView';
 import { InventoryView } from './components/InventoryView';
@@ -94,6 +96,7 @@ export function App() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [restockProduct, setRestockProduct] = useState<Product | null>(null);
   const [issueModalOpen, setIssueModalOpen] = useState(false);
+  const [planModalOpen, setPlanModalOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [authScreen, setAuthScreen] = useState<'login' | 'register' | null>(null);
@@ -397,6 +400,27 @@ export function App() {
 
           {/* Main Content */}
           <main className="mx-auto max-w-7xl px-4 py-5 sm:px-6">
+            {!user.is_admin && user.plan === 'trial' && !user.trial_expired && (
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#0D7A5F]/25 bg-[#ECFDF5] px-4 py-2.5 text-xs text-[#142620]">
+                <div className="flex items-center gap-2">
+                  <Clock className="h-4 w-4 shrink-0 text-[#0D7A5F]" />
+                  <span>
+                    <strong>7-Day Free Trial</strong> ·{' '}
+                    {user.trial_days_left === 1
+                      ? '1 day remaining'
+                      : `${user.trial_days_left ?? 7} days remaining`}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPlanModalOpen(true)}
+                  className="pressable rounded-lg bg-[#0D7A5F] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#0A624C]"
+                >
+                  Upgrade Plan
+                </button>
+              </div>
+            )}
+
             {(!isOnline || offlineCount > 0) && (
               <div
                 role="status"
@@ -483,6 +507,21 @@ export function App() {
           </nav>
 
           <ReportIssueModal open={issueModalOpen} onClose={() => setIssueModalOpen(false)} />
+          <PlanModal
+            user={user}
+            open={
+              !user.is_admin &&
+              (Boolean(user.needs_plan_selection) || Boolean(user.trial_expired) || planModalOpen)
+            }
+            required={!user.is_admin && (Boolean(user.needs_plan_selection) || Boolean(user.trial_expired))}
+            onClose={() => setPlanModalOpen(false)}
+            onPlanSelected={(updatedUser) => {
+              setUser(updatedUser);
+              setPlanModalOpen(false);
+              bumpRefresh();
+            }}
+            onLogout={handleLogout}
+          />
         </div>
       </MotionConfig>
     </ErrorBoundary>
