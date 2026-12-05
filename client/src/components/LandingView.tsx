@@ -7,6 +7,12 @@ import {
   BarChart3,
   Check,
   ArrowRight,
+  Smartphone,
+  Wallet,
+  Banknote,
+  CalendarClock,
+  WifiOff,
+  Download,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 
@@ -23,15 +29,45 @@ const FEATURES = [
   },
   {
     icon: ShoppingBag,
-    title: 'Fast POS & Sukli Calculator',
+    title: 'Fast POS, Sukli & GCash / Maya',
     description:
-      'Add many products in one transaction with ×1/×2/×5/×10 tap multipliers, quick peso bill buttons, and automatic change.',
+      'Accept Cash, GCash, Maya (with reference number), or Utang with ×1/×2/×5/×10 multipliers and instant sukli calculation.',
   },
   {
     icon: BookOpen,
     title: 'Utang (Listahan) Tracker',
     description:
       'Record customer credit at checkout, track remaining balances, and log partial or full bayad payments.',
+  },
+  {
+    icon: Smartphone,
+    title: 'E-Load & GCash Cash-In / Out',
+    description:
+      'Log E-Load, GCash Cash-In, and Cash-Out transactions and automatically add your service fees (tubo) to profit.',
+  },
+  {
+    icon: Wallet,
+    title: 'Store Expenses (Gastos) & Net Profit',
+    description:
+      'Record restock, electricity, rent, and misc expenses so your ledger shows your true net profit.',
+  },
+  {
+    icon: Banknote,
+    title: 'End-of-Day Cash Drawer Summary',
+    description:
+      'See today’s cash sales, utang collected, service fees, expenses, and expected cash in drawer at a glance.',
+  },
+  {
+    icon: CalendarClock,
+    title: 'Expiry Date Alerts',
+    description:
+      'Track product expiry dates and get automatic alerts for items expiring within 14 days or already expired.',
+  },
+  {
+    icon: WifiOff,
+    title: 'Offline POS Queue & Auto-Sync',
+    description:
+      'Keep ringing up sales even when Wi-Fi or mobile data drops—queued sales sync automatically once back online.',
   },
   {
     icon: Boxes,
@@ -46,10 +82,16 @@ const FEATURES = [
       'Generate and print scannable QR stickers for repacked sugar, cooking oil, ice, candies, and shelf jars.',
   },
   {
-    icon: BarChart3,
-    title: 'Monthly & Yearly Profit Ledger',
+    icon: Download,
+    title: 'One-Click CSV Exports',
     description:
-      'Filter sales, estimated profit, cash vs. utang split, and top-moving paninda by month, year, or all time.',
+      'Download spreadsheets of your sales, products, utang, expenses, and E-Load/GCash logs anytime.',
+  },
+  {
+    icon: BarChart3,
+    title: 'Monthly & Yearly Ledger',
+    description:
+      'Filter revenue, gross & net profit, payment splits, and top-moving paninda by month, year, or all time.',
   },
 ];
 
@@ -114,7 +156,7 @@ export function LandingView({ onOpenAuth }: LandingViewProps) {
                 Run your sari-sari store from your phone.
               </h1>
               <p className="mt-4 max-w-xl text-base leading-relaxed text-[#5A6B64] sm:text-lg">
-                Turn any phone camera into a barcode and QR scanner. Track inventory, calculate sukli, manage your utang listahan, and see your real daily and monthly profit.
+                Turn any phone camera into a barcode and QR scanner. Accept Cash, GCash, Maya, or Utang, track E-Load fees, store expenses (gastos), product expiry dates, and offline sales—all synced to your real net profit ledger.
               </p>
 
               <div className="mt-7 flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -252,12 +294,12 @@ export function LandingView({ onOpenAuth }: LandingViewProps) {
 
                   <ul className="mt-6 space-y-2.5 text-sm text-[#142620]">
                     {[
-                      'Unlimited products & stock alerts',
+                      'Unlimited products, stock & expiry alerts',
                       'Phone camera barcode & QR scanner',
-                      'POS checkout with sukli calculator',
-                      'Utang (listahan) & payment tracking',
-                      'Printable QR labels for tingi items',
-                      'Cloud sync across phone & desktop',
+                      'POS checkout (Cash, GCash, Maya, Utang)',
+                      'E-Load & GCash Cash-In/Out fee tracker',
+                      'Expenses (gastos) & End-of-Day cash drawer',
+                      'Offline POS queue, CSV export & cloud sync',
                     ].map((item) => (
                       <li key={item} className="flex items-center gap-2.5">
                         <Check className="h-4 w-4 shrink-0 text-[#0D7A5F]" />
