@@ -2,6 +2,19 @@ export interface AuthUser {
   id: number;
   email: string;
   store_name: string;
+  is_admin?: boolean;
+}
+
+export interface AdminUserRecord {
+  id: number;
+  email: string;
+  store_name: string;
+  is_active: number;
+  is_admin: number;
+  created_at: string;
+  product_count: number;
+  sale_count: number;
+  active_reset_code: string | null;
 }
 
 export interface Product {

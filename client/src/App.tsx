@@ -9,10 +9,12 @@ import {
   Receipt,
   Store,
   LogOut,
+  ShieldCheck,
 } from 'lucide-react';
 import { api } from './api';
 import type { AuthUser, Product } from './types';
 import { AuthView } from './components/AuthView';
+import { AdminView } from './components/AdminView';
 import { DashboardView } from './components/DashboardView';
 import { PosView } from './components/PosView';
 import { InventoryView } from './components/InventoryView';
@@ -20,9 +22,9 @@ import { UtangView } from './components/UtangView';
 import { QrLabelsView } from './components/QrLabelsView';
 import { SalesHistoryView } from './components/SalesHistoryView';
 
-type TabId = 'dashboard' | 'pos' | 'inventory' | 'utang' | 'labels' | 'history';
+type TabId = 'dashboard' | 'pos' | 'inventory' | 'utang' | 'labels' | 'history' | 'admin';
 
-const NAV_ITEMS: { id: TabId; label: string; icon: typeof LayoutDashboard }[] = [
+const BASE_NAV_ITEMS: { id: TabId; label: string; icon: typeof LayoutDashboard }[] = [
   { id: 'dashboard', label: 'Ledger', icon: LayoutDashboard },
   { id: 'pos', label: 'POS Scan', icon: ScanBarcode },
   { id: 'inventory', label: 'Inventory', icon: Boxes },
@@ -130,6 +132,10 @@ export function App() {
     );
   }
 
+  const navItems = user.is_admin
+    ? [...BASE_NAV_ITEMS, { id: 'admin' as const, label: 'Admin', icon: ShieldCheck }]
+    : BASE_NAV_ITEMS;
+
   return (
     <ErrorBoundary>
       <MotionConfig reducedMotion="user">
@@ -152,7 +158,7 @@ export function App() {
               {/* Desktop Navigation + Sign Out */}
               <div className="flex items-center gap-2">
                 <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
-                  {NAV_ITEMS.map((item) => {
+                  {navItems.map((item) => {
                     const Icon = item.icon;
                     const isCurrent = activeTab === item.id;
                     return (
@@ -215,6 +221,7 @@ export function App() {
             {activeTab === 'history' && (
               <SalesHistoryView refreshKey={refreshKey} onSalesChanged={bumpRefresh} />
             )}
+            {activeTab === 'admin' && user.is_admin && <AdminView />}
           </main>
 
           {/* Mobile Bottom Navigation */}
@@ -222,8 +229,8 @@ export function App() {
             aria-label="Mobile Navigation"
             className="no-print apple-chrome fixed inset-x-0 bottom-0 z-20 border-t border-[#DCD7CD]/80 pb-[env(safe-area-inset-bottom)] md:hidden"
           >
-            <div className="grid grid-cols-6">
-              {NAV_ITEMS.map((item) => {
+            <div className={`grid ${user.is_admin ? 'grid-cols-7' : 'grid-cols-6'}`}>
+              {navItems.map((item) => {
                 const Icon = item.icon;
                 const isCurrent = activeTab === item.id;
                 return (

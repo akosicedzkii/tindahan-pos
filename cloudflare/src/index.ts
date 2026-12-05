@@ -10,6 +10,7 @@ type AuthUser = {
   id: number;
   email: string;
   store_name: string;
+  is_admin: boolean;
 };
 
 type Variables = {
@@ -17,6 +18,15 @@ type Variables = {
 };
 
 const SESSION_COOKIE = 'tindahan_session';
+const ADMIN_EMAIL = 'martinezcederic@gmail.com';
+
+function generateResetCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = crypto.getRandomValues(new Uint8Array(6));
+  return Array.from(bytes)
+    .map((b) => chars[b % chars.length])
+    .join('');
+}
 
 function toHex(bytes: Uint8Array): string {
   return Array.from(bytes)
@@ -109,14 +119,29 @@ app.post('/api/auth/register', async (c) => {
       return c.json({ error: 'An account with this email already exists' }, 409);
     }
 
+    const isAdmin = email === ADMIN_EMAIL ? 1 : 0;
+    const isActive = isAdmin ? 1 : 0;
     const passwordHash = await hashPassword(password);
+
     const res = await c.env.DB.prepare(
-      'INSERT INTO users (email, store_name, password_hash) VALUES (?, ?, ?)'
+      'INSERT INTO users (email, store_name, password_hash, is_active, is_admin) VALUES (?, ?, ?, ?, ?)'
     )
-      .bind(email, storeName, passwordHash)
+      .bind(email, storeName, passwordHash, isActive, isAdmin)
       .run();
 
     const userId = res.meta.last_row_id;
+
+    if (!isActive) {
+      return c.json(
+        {
+          pending_activation: true,
+          message:
+            'Store account registered! Please wait for the administrator to activate your account before signing in.',
+        },
+        201
+      );
+    }
+
     const token = generateToken();
     await c.env.DB.prepare(
       "INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, datetime('now', '+8 hours', '+30 days'))"
@@ -133,7 +158,10 @@ app.post('/api/auth/register', async (c) => {
       maxAge: 60 * 60 * 24 * 30,
     });
 
-    return c.json({ user: { id: userId, email, store_name: storeName }, token }, 201);
+    return c.json(
+      { user: { id: userId, email, store_name: storeName, is_admin: true }, token },
+      201
+    );
   } catch (err: unknown) {
     return c.json({ error: err instanceof Error ? err.message : 'Registration failed' }, 500);
   }
@@ -150,13 +178,30 @@ app.post('/api/auth/login', async (c) => {
     }
 
     const user = await c.env.DB.prepare(
-      'SELECT id, email, store_name, password_hash FROM users WHERE email = ?'
+      'SELECT id, email, store_name, password_hash, is_active, is_admin FROM users WHERE email = ?'
     )
       .bind(email)
-      .first<{ id: number; email: string; store_name: string; password_hash: string }>();
+      .first<{
+        id: number;
+        email: string;
+        store_name: string;
+        password_hash: string;
+        is_active: number;
+        is_admin: number;
+      }>();
 
     if (!user || !(await verifyPassword(password, user.password_hash))) {
       return c.json({ error: 'Invalid email or password' }, 401);
+    }
+
+    if (user.is_active !== 1) {
+      return c.json(
+        {
+          error:
+            'Your account is pending admin activation. Please contact the administrator (martinezcederic@gmail.com).',
+        },
+        403
+      );
     }
 
     const token = generateToken();
@@ -175,8 +220,9 @@ app.post('/api/auth/login', async (c) => {
       maxAge: 60 * 60 * 24 * 30,
     });
 
+    const isAdmin = user.is_admin === 1 || user.email === ADMIN_EMAIL;
     return c.json({
-      user: { id: user.id, email: user.email, store_name: user.store_name },
+      user: { id: user.id, email: user.email, store_name: user.store_name, is_admin: isAdmin },
       token,
     });
   } catch (err: unknown) {
@@ -197,6 +243,87 @@ app.post('/api/auth/logout', async (c) => {
   return c.json({ ok: true });
 });
 
+app.post('/api/auth/forgot-password', async (c) => {
+  try {
+    const body = await c.req.json();
+    const email = String(body.email || '').trim().toLowerCase();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return c.json({ error: 'Please enter a valid email address' }, 400);
+    }
+
+    const user = await c.env.DB.prepare('SELECT id FROM users WHERE email = ?')
+      .bind(email)
+      .first<{ id: number }>();
+
+    if (user) {
+      const code = generateResetCode();
+      await c.env.DB.prepare(
+        "UPDATE password_resets SET used = 1 WHERE user_id = ? AND used = 0"
+      )
+        .bind(user.id)
+        .run();
+      await c.env.DB.prepare(
+        "INSERT INTO password_resets (token, user_id, expires_at) VALUES (?, ?, datetime('now', '+8 hours', '+24 hours'))"
+      )
+        .bind(code, user.id)
+        .run();
+    }
+
+    return c.json({
+      ok: true,
+      message:
+        'Reset request recorded. Contact the administrator for your 6-character reset code, then enter it below.',
+    });
+  } catch (err: unknown) {
+    return c.json({ error: err instanceof Error ? err.message : 'Request failed' }, 500);
+  }
+});
+
+app.post('/api/auth/reset-password', async (c) => {
+  try {
+    const body = await c.req.json();
+    const email = String(body.email || '').trim().toLowerCase();
+    const code = String(body.code || '').trim().toUpperCase();
+    const newPassword = String(body.new_password || '');
+
+    if (!email || !code) {
+      return c.json({ error: 'Email and reset code are required' }, 400);
+    }
+    if (newPassword.length < 6) {
+      return c.json({ error: 'New password must be at least 6 characters' }, 400);
+    }
+
+    const user = await c.env.DB.prepare('SELECT id FROM users WHERE email = ?')
+      .bind(email)
+      .first<{ id: number }>();
+    if (!user) {
+      return c.json({ error: 'Invalid email or reset code' }, 400);
+    }
+
+    const resetRow = await c.env.DB.prepare(
+      `SELECT token FROM password_resets
+       WHERE token = ? AND user_id = ? AND used = 0 AND expires_at > datetime('now', '+8 hours')`
+    )
+      .bind(code, user.id)
+      .first<{ token: string }>();
+
+    if (!resetRow) {
+      return c.json({ error: 'Invalid or expired reset code' }, 400);
+    }
+
+    const newHash = await hashPassword(newPassword);
+    await c.env.DB.batch([
+      c.env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(newHash, user.id),
+      c.env.DB.prepare('UPDATE password_resets SET used = 1 WHERE token = ?').bind(code),
+      c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
+    ]);
+
+    return c.json({ ok: true, message: 'Password updated! You can now sign in.' });
+  } catch (err: unknown) {
+    return c.json({ error: err instanceof Error ? err.message : 'Password reset failed' }, 500);
+  }
+});
+
 app.get('/api/auth/me', async (c) => {
   const cookieToken = getCookie(c, SESSION_COOKIE);
   const authHeader = c.req.header('Authorization');
@@ -206,19 +333,27 @@ app.get('/api/auth/me', async (c) => {
   if (!token) return c.json({ error: 'Not authenticated' }, 401);
 
   const row = await c.env.DB.prepare(
-    `SELECT u.id, u.email, u.store_name
+    `SELECT u.id, u.email, u.store_name, u.is_active, u.is_admin
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.token = ? AND s.expires_at > datetime('now', '+8 hours')`
   )
     .bind(token)
-    .first<AuthUser>();
+    .first<{ id: number; email: string; store_name: string; is_active: number; is_admin: number }>();
 
-  if (!row) return c.json({ error: 'Session expired' }, 401);
-  return c.json({ user: row });
+  if (!row || row.is_active !== 1) return c.json({ error: 'Session expired' }, 401);
+  return c.json({
+    user: {
+      id: row.id,
+      email: row.email,
+      store_name: row.store_name,
+      is_admin: row.is_admin === 1 || row.email === ADMIN_EMAIL,
+    },
+  });
 });
 
-// Auth middleware for all store API routes
+// Auth middleware for all store & admin API routes
+app.use('/api/admin/*', authMiddleware);
 app.use('/api/dashboard', authMiddleware);
 app.use('/api/products/*', authMiddleware);
 app.use('/api/products', authMiddleware);
@@ -246,22 +381,126 @@ async function authMiddleware(
     return c.json({ error: 'Authentication required' }, 401);
   }
 
-  const user = await c.env.DB.prepare(
-    `SELECT u.id, u.email, u.store_name
+  const row = await c.env.DB.prepare(
+    `SELECT u.id, u.email, u.store_name, u.is_active, u.is_admin
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.token = ? AND s.expires_at > datetime('now', '+8 hours')`
   )
     .bind(token)
-    .first<AuthUser>();
+    .first<{ id: number; email: string; store_name: string; is_active: number; is_admin: number }>();
 
-  if (!user) {
-    return c.json({ error: 'Session expired. Please sign in again.' }, 401);
+  if (!row || row.is_active !== 1) {
+    return c.json({ error: 'Session expired or account deactivated.' }, 401);
   }
 
-  c.set('user', user);
+  c.set('user', {
+    id: row.id,
+    email: row.email,
+    store_name: row.store_name,
+    is_admin: row.is_admin === 1 || row.email === ADMIN_EMAIL,
+  });
   await next();
 }
+
+// Admin Portal endpoints
+app.get('/api/admin/users', async (c) => {
+  const actor = c.get('user');
+  if (!actor.is_admin) return c.json({ error: 'Admin access required' }, 403);
+
+  const res = await c.env.DB.prepare(
+    `SELECT
+       u.id,
+       u.email,
+       u.store_name,
+       u.is_active,
+       u.is_admin,
+       u.created_at,
+       (SELECT COUNT(*) FROM products p WHERE p.user_id = u.id) AS product_count,
+       (SELECT COUNT(*) FROM sales s WHERE s.user_id = u.id AND s.status = 'completed') AS sale_count,
+       (SELECT pr.token FROM password_resets pr
+        WHERE pr.user_id = u.id AND pr.used = 0 AND pr.expires_at > datetime('now', '+8 hours')
+        ORDER BY pr.created_at DESC LIMIT 1) AS active_reset_code
+     FROM users u
+     ORDER BY u.is_active ASC, u.id DESC`
+  ).all();
+
+  return c.json(res.results);
+});
+
+app.post('/api/admin/users/:id/activate', async (c) => {
+  const actor = c.get('user');
+  if (!actor.is_admin) return c.json({ error: 'Admin access required' }, 403);
+  const id = Number(c.req.param('id'));
+  await c.env.DB.prepare('UPDATE users SET is_active = 1 WHERE id = ?').bind(id).run();
+  return c.json({ ok: true });
+});
+
+app.post('/api/admin/users/:id/deactivate', async (c) => {
+  const actor = c.get('user');
+  if (!actor.is_admin) return c.json({ error: 'Admin access required' }, 403);
+  const id = Number(c.req.param('id'));
+  const target = await c.env.DB.prepare('SELECT email FROM users WHERE id = ?')
+    .bind(id)
+    .first<{ email: string }>();
+  if (!target) return c.json({ error: 'User not found' }, 404);
+  if (target.email === ADMIN_EMAIL) {
+    return c.json({ error: 'Cannot deactivate the primary admin account' }, 400);
+  }
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE users SET is_active = 0 WHERE id = ?').bind(id),
+    c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id),
+  ]);
+  return c.json({ ok: true });
+});
+
+app.post('/api/admin/users/:id/reset-password', async (c) => {
+  const actor = c.get('user');
+  if (!actor.is_admin) return c.json({ error: 'Admin access required' }, 403);
+  const id = Number(c.req.param('id'));
+  const body = await c.req.json().catch(() => ({}));
+
+  const target = await c.env.DB.prepare('SELECT id FROM users WHERE id = ?').bind(id).first();
+  if (!target) return c.json({ error: 'User not found' }, 404);
+
+  if (body.new_password) {
+    const newPassword = String(body.new_password);
+    if (newPassword.length < 6) {
+      return c.json({ error: 'Password must be at least 6 characters' }, 400);
+    }
+    const newHash = await hashPassword(newPassword);
+    await c.env.DB.batch([
+      c.env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(newHash, id),
+      c.env.DB.prepare('UPDATE password_resets SET used = 1 WHERE user_id = ?').bind(id),
+      c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id),
+    ]);
+    return c.json({ ok: true, mode: 'direct' });
+  }
+
+  const code = generateResetCode();
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE password_resets SET used = 1 WHERE user_id = ? AND used = 0').bind(id),
+    c.env.DB.prepare(
+      "INSERT INTO password_resets (token, user_id, expires_at) VALUES (?, ?, datetime('now', '+8 hours', '+24 hours'))"
+    ).bind(code, id),
+  ]);
+  return c.json({ ok: true, mode: 'code', reset_code: code });
+});
+
+app.delete('/api/admin/users/:id', async (c) => {
+  const actor = c.get('user');
+  if (!actor.is_admin) return c.json({ error: 'Admin access required' }, 403);
+  const id = Number(c.req.param('id'));
+  const target = await c.env.DB.prepare('SELECT email FROM users WHERE id = ?')
+    .bind(id)
+    .first<{ email: string }>();
+  if (!target) return c.json({ error: 'User not found' }, 404);
+  if (target.email === ADMIN_EMAIL) {
+    return c.json({ error: 'Cannot delete the primary admin account' }, 400);
+  }
+  await c.env.DB.prepare('DELETE FROM users WHERE id = ?').bind(id).run();
+  return c.json({ ok: true });
+});
 
 // Dashboard summary with Month & Year filtering
 app.get('/api/dashboard', async (c) => {

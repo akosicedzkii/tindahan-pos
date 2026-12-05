@@ -1,4 +1,4 @@
-import type { AuthUser, DashboardData, Product, Sale, UtangRecord } from './types';
+import type { AdminUserRecord, AuthUser, DashboardData, Product, Sale, UtangRecord } from './types';
 
 const TOKEN_KEY = 'tindahan_auth_token';
 
@@ -45,11 +45,16 @@ export const api = {
   auth: {
     me: () => request<{ user: AuthUser }>('/api/auth/me'),
     register: async (body: { email: string; password: string; store_name: string }) => {
-      const res = await request<{ user: AuthUser; token: string }>('/api/auth/register', {
+      const res = await request<{
+        user?: AuthUser;
+        token?: string;
+        pending_activation?: boolean;
+        message?: string;
+      }>('/api/auth/register', {
         method: 'POST',
         body: JSON.stringify(body),
       });
-      setStoredToken(res.token);
+      if (res.token) setStoredToken(res.token);
       return res;
     },
     login: async (body: { email: string; password: string }) => {
@@ -67,6 +72,34 @@ export const api = {
         setStoredToken(null);
       }
     },
+    forgotPassword: (email: string) =>
+      request<{ ok: boolean; message: string }>('/api/auth/forgot-password', {
+        method: 'POST',
+        body: JSON.stringify({ email }),
+      }),
+    resetPassword: (body: { email: string; code: string; new_password: string }) =>
+      request<{ ok: boolean; message: string }>('/api/auth/reset-password', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+  },
+
+  admin: {
+    getUsers: () => request<AdminUserRecord[]>('/api/admin/users'),
+    activateUser: (id: number) =>
+      request<{ ok: boolean }>(`/api/admin/users/${id}/activate`, { method: 'POST' }),
+    deactivateUser: (id: number) =>
+      request<{ ok: boolean }>(`/api/admin/users/${id}/deactivate`, { method: 'POST' }),
+    resetUserPassword: (id: number, new_password?: string) =>
+      request<{ ok: boolean; mode: 'direct' | 'code'; reset_code?: string }>(
+        `/api/admin/users/${id}/reset-password`,
+        {
+          method: 'POST',
+          body: JSON.stringify(new_password ? { new_password } : {}),
+        }
+      ),
+    deleteUser: (id: number) =>
+      request<{ ok: boolean }>(`/api/admin/users/${id}`, { method: 'DELETE' }),
   },
 
   getDashboard: (params?: { year?: string; month?: string }) => {
