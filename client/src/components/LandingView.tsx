@@ -58,10 +58,10 @@ export function LandingView({ onOpenAuth }: LandingViewProps) {
     <div className="min-h-dvh bg-[#F6F4EF] text-[#142620]">
       {/* Sticky Translucent Header */}
       <header className="apple-chrome sticky top-0 z-20 border-b border-[#DCD7CD]/80">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-2.5">
-            <BrandLogo className="h-9 w-9" />
-            <span className="text-base font-extrabold tracking-tight text-[#142620]">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 py-2.5 sm:gap-3 sm:px-6 sm:py-3">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+            <BrandLogo className="h-8 w-8 shrink-0 sm:h-9 sm:w-9" />
+            <span className="truncate text-sm font-extrabold tracking-tight text-[#142620] sm:text-base">
               TindahanPOS
             </span>
           </div>
@@ -75,23 +75,34 @@ export function LandingView({ onOpenAuth }: LandingViewProps) {
             </a>
           </nav>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={() => onOpenAuth('login')}
-              className="pressable min-h-[40px] rounded-xl border border-[#DCD7CD] bg-white px-3.5 text-xs font-bold text-[#142620] hover:bg-[#FAF8F4] sm:text-sm"
+              className="pressable min-h-[38px] shrink-0 whitespace-nowrap rounded-xl border border-[#DCD7CD] bg-white px-3 text-xs font-bold text-[#142620] hover:bg-[#FAF8F4] sm:min-h-[40px] sm:px-3.5 sm:text-sm"
             >
               Sign in
             </button>
             <button
               type="button"
               onClick={() => onOpenAuth('register')}
-              className="pressable min-h-[40px] rounded-xl bg-[#0D7A5F] px-3.5 text-xs font-bold text-white hover:bg-[#0A624C] sm:px-4 sm:text-sm"
+              className="pressable min-h-[38px] shrink-0 whitespace-nowrap rounded-xl bg-[#0D7A5F] px-3 text-xs font-bold text-white hover:bg-[#0A624C] sm:min-h-[40px] sm:px-4 sm:text-sm"
             >
               Register store
             </button>
           </div>
         </div>
+        <nav
+          aria-label="Mobile landing navigation"
+          className="flex items-center justify-center gap-6 border-t border-[#DCD7CD]/60 bg-[#FAF8F4]/90 py-1.5 text-xs font-semibold text-[#5A6B64] sm:hidden"
+        >
+          <a href="#features" className="hover:text-[#142620]">
+            Features
+          </a>
+          <a href="#pricing" className="hover:text-[#142620]">
+            Pricing
+          </a>
+        </nav>
       </header>
 
       <main>

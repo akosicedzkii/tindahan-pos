@@ -201,23 +201,23 @@ export function App() {
   return (
     <ErrorBoundary>
       <MotionConfig reducedMotion="user">
-        <div className="min-h-dvh bg-[#F6F4EF] pb-28 text-[#142620] md:pb-10">
+        <div className="min-h-dvh overflow-x-hidden bg-[#F6F4EF] pb-24 text-[#142620] lg:pb-10">
           {/* Top Header */}
           <header className="no-print apple-chrome sticky top-0 z-20 border-b border-[#DCD7CD]/80">
-            <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-4 py-3 sm:px-6">
-              <div className="flex min-w-0 items-center gap-3">
-                <BrandLogo className="h-9 w-9" />
+            <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-2.5 sm:px-6 sm:py-3">
+              <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
+                <BrandLogo className="h-8 w-8 shrink-0 sm:h-9 sm:w-9" />
                 <div className="min-w-0">
-                  <h1 className="truncate text-base font-extrabold tracking-tight text-[#142620]">
+                  <h1 className="truncate text-sm font-extrabold tracking-tight text-[#142620] sm:text-base">
                     {user.store_name}
                   </h1>
-                  <p className="truncate text-xs text-[#5A6B64]">{user.email}</p>
+                  <p className="truncate text-[11px] text-[#5A6B64] sm:text-xs">{user.email}</p>
                 </div>
               </div>
 
-              {/* Desktop Navigation + Sign Out */}
-              <div className="flex items-center gap-2">
-                <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
+              {/* Desktop Navigation + Utility Actions */}
+              <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+                <nav aria-label="Primary" className="hidden items-center gap-1 lg:flex">
                   {navItems.map((item) => {
                     const Icon = item.icon;
                     const isCurrent = activeTab === item.id;
@@ -227,13 +227,13 @@ export function App() {
                         type="button"
                         aria-current={isCurrent ? 'page' : undefined}
                         onClick={() => setActiveTab(item.id)}
-                        className={`pressable inline-flex min-h-[40px] items-center gap-2 rounded-xl px-3.5 text-sm font-semibold ${
+                        className={`pressable inline-flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 text-xs font-semibold xl:px-3.5 xl:text-sm ${
                           isCurrent
                             ? 'bg-[#142620] text-white'
                             : 'text-[#5A6B64] hover:bg-[#EAE6DD] hover:text-[#142620]'
                         }`}
                       >
-                        <Icon className="h-4 w-4" />
+                        <Icon className="h-4 w-4 shrink-0" />
                         {item.label}
                       </button>
                     );
@@ -245,10 +245,10 @@ export function App() {
                   onClick={() => setIssueModalOpen(true)}
                   title="Report an issue"
                   aria-label="Report an issue"
-                  className="pressable inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-[#DCD7CD] bg-white px-2.5 text-xs font-semibold text-[#5A6B64] hover:text-[#142620] sm:px-3"
+                  className="pressable inline-flex min-h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#DCD7CD] bg-white px-2.5 text-xs font-semibold text-[#5A6B64] hover:text-[#142620] sm:min-h-[40px] sm:px-3"
                 >
-                  <MessageSquareWarning className="h-4 w-4 text-[#C25E00]" />
-                  <span className="hidden sm:inline">Report</span>
+                  <MessageSquareWarning className="h-4 w-4 shrink-0 text-[#C25E00]" />
+                  <span>Report</span>
                 </button>
 
                 <button
@@ -256,13 +256,40 @@ export function App() {
                   onClick={handleLogout}
                   title="Sign out"
                   aria-label="Sign out"
-                  className="pressable inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-[#DCD7CD] bg-white px-2.5 text-xs font-semibold text-[#5A6B64] hover:text-[#142620] sm:px-3"
+                  className="pressable inline-flex min-h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#DCD7CD] bg-white px-2.5 text-xs font-semibold text-[#5A6B64] hover:text-[#142620] sm:min-h-[40px] sm:px-3"
                 >
-                  <LogOut className="h-4 w-4" />
-                  <span className="hidden sm:inline">Sign out</span>
+                  <LogOut className="h-4 w-4 shrink-0" />
+                  <span>Sign out</span>
                 </button>
               </div>
             </div>
+
+            {/* Mobile & Tablet Top Quick-Nav Strip */}
+            <nav
+              aria-label="Mobile Top Navigation"
+              className="flex gap-1.5 overflow-x-auto border-t border-[#DCD7CD]/60 bg-[#FAF8F4]/90 px-3 py-2 lg:hidden"
+            >
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const isCurrent = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-current={isCurrent ? 'page' : undefined}
+                    onClick={() => setActiveTab(item.id)}
+                    className={`pressable inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-semibold ${
+                      isCurrent
+                        ? 'bg-[#142620] text-white'
+                        : 'border border-[#DCD7CD] bg-white text-[#5A6B64]'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
+                    {item.label}
+                  </button>
+                );
+              })}
+            </nav>
           </header>
 
           {/* Main Content */}
@@ -328,10 +355,10 @@ export function App() {
           {/* Mobile Bottom Navigation */}
           <nav
             aria-label="Mobile Navigation"
-            className="no-print apple-chrome fixed inset-x-0 bottom-0 z-20 border-t border-[#DCD7CD]/80 pb-[env(safe-area-inset-bottom)] md:hidden"
+            className="no-print apple-chrome fixed inset-x-0 bottom-0 z-20 border-t border-[#DCD7CD]/80 pb-[env(safe-area-inset-bottom)] lg:hidden"
           >
-            <div className="flex overflow-x-auto">
-              {navItems.map((item) => {
+            <div className="grid grid-cols-5">
+              {BASE_NAV_ITEMS.slice(0, 5).map((item) => {
                 const Icon = item.icon;
                 const isCurrent = activeTab === item.id;
                 return (
@@ -340,7 +367,7 @@ export function App() {
                     type="button"
                     aria-current={isCurrent ? 'page' : undefined}
                     onClick={() => setActiveTab(item.id)}
-                    className={`pressable flex min-h-[58px] min-w-[54px] flex-1 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold ${
+                    className={`pressable flex min-h-[58px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold ${
                       isCurrent ? 'text-[#0D7A5F]' : 'text-[#5A6B64]'
                     }`}
                   >
