@@ -17,8 +17,11 @@ import {
   AlertTriangle,
   ChevronUp,
   X,
+  Smartphone,
+  WifiOff,
 } from 'lucide-react';
 import { api } from '../api';
+import { enqueueOfflineSale } from '../offlineQueue';
 import { CATEGORIES, formatPeso, type CartItem, type Product } from '../types';
 import { Modal } from './Modal';
 
@@ -75,7 +78,8 @@ export function PosView({ onSaleCompleted, refreshKey }: PosViewProps) {
 
   // Checkout modal
   const [checkoutOpen, setCheckoutOpen] = useState(false);
-  const [paymentType, setPaymentType] = useState<'cash' | 'utang'>('cash');
+  const [paymentType, setPaymentType] = useState<'cash' | 'utang' | 'gcash' | 'maya'>('cash');
+  const [paymentRef, setPaymentRef] = useState('');
   const [cashReceived, setCashReceived] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -86,7 +90,8 @@ export function PosView({ onSaleCompleted, refreshKey }: PosViewProps) {
     id: number;
     total: number;
     change: number;
-    paymentType: 'cash' | 'utang';
+    paymentType: 'cash' | 'utang' | 'gcash' | 'maya';
+    offline?: boolean;
   } | null>(null);
 
   const loadProducts = useCallback(() => {
@@ -335,6 +340,7 @@ export function PosView({ onSaleCompleted, refreshKey }: PosViewProps) {
     setErrorMsg(null);
     setSheetOpen(false);
     setPaymentType('cash');
+    setPaymentRef('');
     setCashReceived(String(Math.ceil(totalAmount)));
     setCustomerName('');
     setCustomerPhone('');
@@ -348,15 +354,44 @@ export function PosView({ onSaleCompleted, refreshKey }: PosViewProps) {
     setSubmitting(true);
     setErrorMsg(null);
 
-    try {
-      const sale = await api.createSale({
-        items: cart.map((c) => ({ product_id: c.product.id, qty: c.qty })),
-        payment_type: paymentType,
-        cash_received: paymentType === 'cash' ? cashNum : 0,
-        customer_name: paymentType === 'utang' ? customerName : undefined,
-        customer_phone: paymentType === 'utang' ? customerPhone : undefined,
-        notes: paymentType === 'utang' ? utangNotes : undefined,
+    const payload = {
+      items: cart.map((c) => ({ product_id: c.product.id, qty: c.qty })),
+      payment_type: paymentType,
+      cash_received: paymentType === 'cash' ? cashNum : 0,
+      payment_ref:
+        paymentType === 'gcash' || paymentType === 'maya'
+          ? paymentRef.trim() || undefined
+          : undefined,
+      customer_name: paymentType === 'utang' ? customerName : undefined,
+      customer_phone: paymentType === 'utang' ? customerPhone : undefined,
+      notes: paymentType === 'utang' ? utangNotes : undefined,
+    };
+
+    const finishOffline = () => {
+      enqueueOfflineSale(payload, totalAmount);
+      window.dispatchEvent(new Event('offline-queue-updated'));
+      playFeedback();
+      setCart([]);
+      setTapMultiplier(1);
+      setCheckoutOpen(false);
+      setSuccessReceipt({
+        id: Date.now(),
+        total: totalAmount,
+        change: paymentType === 'cash' ? changeAmount : 0,
+        paymentType,
+        offline: true,
       });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
+    if (!navigator.onLine) {
+      finishOffline();
+      setSubmitting(false);
+      return;
+    }
+
+    try {
+      const sale = await api.createSale(payload);
 
       playFeedback();
       setCart([]);
@@ -372,7 +407,12 @@ export function PosView({ onSaleCompleted, refreshKey }: PosViewProps) {
       onSaleCompleted();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Checkout failed');
+      const msg = err instanceof Error ? err.message : 'Checkout failed';
+      if (!navigator.onLine || err instanceof TypeError || /failed to fetch|network/i.test(msg)) {
+        finishOffline();
+      } else {
+        setErrorMsg(msg);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -468,8 +508,11 @@ export function PosView({ onSaleCompleted, refreshKey }: PosViewProps) {
               <div className="flex min-w-0 items-center gap-3">
                 <CheckCircle2 className="h-5 w-5 shrink-0 text-[#0D7A5F]" />
                 <div className="min-w-0">
-                  <p className="text-sm font-bold">
-                    Sale #{successReceipt.id} complete ({successReceipt.paymentType.toUpperCase()})
+                  <p className="flex items-center gap-1.5 text-sm font-bold">
+                    {successReceipt.offline && <WifiOff className="h-4 w-4 text-[#C25E00]" />}
+                    {successReceipt.offline
+                      ? `Saved offline (${successReceipt.paymentType.toUpperCase()}) · Pending sync`
+                      : `Sale #${successReceipt.id} complete (${successReceipt.paymentType.toUpperCase()})`}
                   </p>
                   <p className="tabular-nums text-xs text-[#5A6B64]">
                     Total {formatPeso(successReceipt.total)}
@@ -479,22 +522,24 @@ export function PosView({ onSaleCompleted, refreshKey }: PosViewProps) {
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await api.cancelSale(successReceipt.id, 'Undone at counter');
-                      setSuccessReceipt(null);
-                      loadProducts();
-                      onSaleCompleted();
-                    } catch (err) {
-                      setErrorMsg(err instanceof Error ? err.message : 'Cancel failed');
-                    }
-                  }}
-                  className="pressable min-h-[36px] rounded-lg border border-[#B91C1C]/30 bg-white px-3 text-xs font-semibold text-[#B91C1C]"
-                >
-                  Undo / Cancel
-                </button>
+                {!successReceipt.offline && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await api.cancelSale(successReceipt.id, 'Undone at counter');
+                        setSuccessReceipt(null);
+                        loadProducts();
+                        onSaleCompleted();
+                      } catch (err) {
+                        setErrorMsg(err instanceof Error ? err.message : 'Cancel failed');
+                      }
+                    }}
+                    className="pressable min-h-[36px] rounded-lg border border-[#B91C1C]/30 bg-white px-3 text-xs font-semibold text-[#B91C1C]"
+                  >
+                    Undo / Cancel
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setSuccessReceipt(null)}
@@ -1028,6 +1073,30 @@ export function PosView({ onSaleCompleted, refreshKey }: PosViewProps) {
               </button>
               <button
                 type="button"
+                onClick={() => setPaymentType('gcash')}
+                className={`pressable flex min-h-[48px] items-center justify-center gap-2 rounded-xl border text-sm font-bold ${
+                  paymentType === 'gcash'
+                    ? 'border-[#007DFE] bg-blue-50 text-[#007DFE]'
+                    : 'border-[#DCD7CD] bg-white text-[#5A6B64]'
+                }`}
+              >
+                <Smartphone className="h-4 w-4" />
+                GCash
+              </button>
+              <button
+                type="button"
+                onClick={() => setPaymentType('maya')}
+                className={`pressable flex min-h-[48px] items-center justify-center gap-2 rounded-xl border text-sm font-bold ${
+                  paymentType === 'maya'
+                    ? 'border-[#16A34A] bg-emerald-50 text-[#15803D]'
+                    : 'border-[#DCD7CD] bg-white text-[#5A6B64]'
+                }`}
+              >
+                <Smartphone className="h-4 w-4" />
+                Maya
+              </button>
+              <button
+                type="button"
                 onClick={() => setPaymentType('utang')}
                 className={`pressable flex min-h-[48px] items-center justify-center gap-2 rounded-xl border text-sm font-bold ${
                   paymentType === 'utang'
@@ -1086,6 +1155,27 @@ export function PosView({ onSaleCompleted, refreshKey }: PosViewProps) {
                 <span className="tabular-nums text-xl font-extrabold text-[#0D7A5F]">
                   {formatPeso(changeAmount)}
                 </span>
+              </div>
+            </div>
+          ) : paymentType === 'gcash' || paymentType === 'maya' ? (
+            <div className="space-y-3">
+              <div className="rounded-xl border border-[#DCD7CD] bg-[#FAF8F4] px-4 py-3 text-sm text-[#142620]">
+                Collect <strong className="tabular-nums">{formatPeso(totalAmount)}</strong> via{' '}
+                <strong>{paymentType === 'gcash' ? 'GCash' : 'Maya'}</strong>.
+              </div>
+              <div>
+                <label htmlFor="ewallet-ref" className="mb-1 block text-sm font-semibold text-[#142620]">
+                  Reference no. (optional)
+                </label>
+                <input
+                  id="ewallet-ref"
+                  name="payment_ref"
+                  type="text"
+                  value={paymentRef}
+                  onChange={(e) => setPaymentRef(e.target.value)}
+                  placeholder="e.g. Last 4–6 digits or full ref #"
+                  className="min-h-[48px] w-full rounded-xl border border-[#DCD7CD] px-3.5 text-sm focus:border-[#0D7A5F] focus:outline-none"
+                />
               </div>
             </div>
           ) : (

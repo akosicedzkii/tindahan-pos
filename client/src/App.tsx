@@ -10,8 +10,12 @@ import {
   LogOut,
   ShieldCheck,
   MessageSquareWarning,
+  Smartphone,
+  WifiOff,
+  RefreshCw,
 } from 'lucide-react';
 import { api } from './api';
+import { getOfflineSales, syncOfflineSales } from './offlineQueue';
 import type { AuthUser, Product } from './types';
 import { BrandLogo } from './components/BrandLogo';
 import { AuthView } from './components/AuthView';
@@ -24,14 +28,24 @@ import { InventoryView } from './components/InventoryView';
 import { UtangView } from './components/UtangView';
 import { QrLabelsView } from './components/QrLabelsView';
 import { SalesHistoryView } from './components/SalesHistoryView';
+import { ServicesView } from './components/ServicesView';
 
-type TabId = 'dashboard' | 'pos' | 'inventory' | 'utang' | 'labels' | 'history' | 'admin';
+type TabId =
+  | 'dashboard'
+  | 'pos'
+  | 'inventory'
+  | 'utang'
+  | 'services'
+  | 'labels'
+  | 'history'
+  | 'admin';
 
 const BASE_NAV_ITEMS: { id: TabId; label: string; icon: typeof LayoutDashboard }[] = [
   { id: 'dashboard', label: 'Ledger', icon: LayoutDashboard },
   { id: 'pos', label: 'POS Scan', icon: ScanBarcode },
   { id: 'inventory', label: 'Inventory', icon: Boxes },
   { id: 'utang', label: 'Utang', icon: BookOpen },
+  { id: 'services', label: 'Services', icon: Smartphone },
   { id: 'labels', label: 'QR Labels', icon: QrCode },
   { id: 'history', label: 'Sales', icon: Receipt },
 ];
@@ -77,6 +91,43 @@ export function App() {
   const [restockProduct, setRestockProduct] = useState<Product | null>(null);
   const [issueModalOpen, setIssueModalOpen] = useState(false);
   const [authScreen, setAuthScreen] = useState<'login' | 'register' | null>(null);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [offlineCount, setOfflineCount] = useState(() => getOfflineSales().length);
+  const [syncingOffline, setSyncingOffline] = useState(false);
+
+  const bumpRefresh = () => setRefreshKey((k) => k + 1);
+
+  const handleManualSync = async () => {
+    if (!navigator.onLine || syncingOffline) return;
+    setSyncingOffline(true);
+    try {
+      const { synced } = await syncOfflineSales();
+      setOfflineCount(getOfflineSales().length);
+      if (synced > 0) bumpRefresh();
+    } finally {
+      setSyncingOffline(false);
+    }
+  };
+
+  useEffect(() => {
+    const refreshQueueCount = () => setOfflineCount(getOfflineSales().length);
+    const onOnline = () => {
+      setIsOnline(true);
+      handleManualSync();
+    };
+    const onOffline = () => setIsOnline(false);
+
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('offline-queue-updated', refreshQueueCount);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('offline-queue-updated', refreshQueueCount);
+    };
+  });
 
   useEffect(() => {
     let active = true;
@@ -99,8 +150,6 @@ export function App() {
       window.removeEventListener('tindahan:unauthorized', onUnauthorized);
     };
   }, []);
-
-  const bumpRefresh = () => setRefreshKey((k) => k + 1);
 
   const handleQuickRestock = (product: Product) => {
     setRestockProduct(product);
@@ -218,6 +267,33 @@ export function App() {
 
           {/* Main Content */}
           <main className="mx-auto max-w-7xl px-4 py-5 sm:px-6">
+            {(!isOnline || offlineCount > 0) && (
+              <div
+                role="status"
+                className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#C25E00]/30 bg-amber-50 px-4 py-3 text-sm text-[#142620]"
+              >
+                <div className="flex items-center gap-2.5">
+                  <WifiOff className="h-4 w-4 shrink-0 text-[#C25E00]" />
+                  <span className="font-medium">
+                    {!isOnline
+                      ? 'You are offline. POS sales will be saved locally and synced automatically.'
+                      : `${offlineCount} offline ${offlineCount === 1 ? 'sale' : 'sales'} waiting to sync.`}
+                  </span>
+                </div>
+                {isOnline && offlineCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleManualSync}
+                    disabled={syncingOffline}
+                    className="pressable inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#0D7A5F] px-3 text-xs font-bold text-white disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${syncingOffline ? 'animate-spin' : ''}`} />
+                    {syncingOffline ? 'Syncing...' : 'Sync now'}
+                  </button>
+                )}
+              </div>
+            )}
+
             {activeTab === 'dashboard' && (
               <DashboardView
                 onNavigate={(tab) => setActiveTab(tab)}
@@ -239,6 +315,9 @@ export function App() {
             {activeTab === 'utang' && (
               <UtangView onUtangChanged={bumpRefresh} refreshKey={refreshKey} />
             )}
+            {activeTab === 'services' && (
+              <ServicesView refreshKey={refreshKey} onDataChanged={bumpRefresh} />
+            )}
             {activeTab === 'labels' && <QrLabelsView refreshKey={refreshKey} />}
             {activeTab === 'history' && (
               <SalesHistoryView refreshKey={refreshKey} onSalesChanged={bumpRefresh} />
@@ -251,7 +330,7 @@ export function App() {
             aria-label="Mobile Navigation"
             className="no-print apple-chrome fixed inset-x-0 bottom-0 z-20 border-t border-[#DCD7CD]/80 pb-[env(safe-area-inset-bottom)] md:hidden"
           >
-            <div className={`grid ${user.is_admin ? 'grid-cols-7' : 'grid-cols-6'}`}>
+            <div className="flex overflow-x-auto">
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const isCurrent = activeTab === item.id;
@@ -261,7 +340,7 @@ export function App() {
                     type="button"
                     aria-current={isCurrent ? 'page' : undefined}
                     onClick={() => setActiveTab(item.id)}
-                    className={`pressable flex min-h-[58px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold ${
+                    className={`pressable flex min-h-[58px] min-w-[54px] flex-1 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold ${
                       isCurrent ? 'text-[#0D7A5F]' : 'text-[#5A6B64]'
                     }`}
                   >

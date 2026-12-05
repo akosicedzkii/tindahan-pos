@@ -356,6 +356,11 @@ app.get('/api/auth/me', async (c) => {
 app.use('/api/admin/*', authMiddleware);
 app.use('/api/issues/*', authMiddleware);
 app.use('/api/issues', authMiddleware);
+app.use('/api/expenses/*', authMiddleware);
+app.use('/api/expenses', authMiddleware);
+app.use('/api/services/*', authMiddleware);
+app.use('/api/services', authMiddleware);
+app.use('/api/export/*', authMiddleware);
 app.use('/api/dashboard', authMiddleware);
 app.use('/api/products/*', authMiddleware);
 app.use('/api/products', authMiddleware);
@@ -702,8 +707,12 @@ app.get('/api/dashboard', async (c) => {
         COUNT(*) AS transaction_count,
         COALESCE(SUM(CASE WHEN s.payment_type = 'cash' THEN s.total_amount ELSE 0 END), 0) AS cash_total,
         COALESCE(SUM(CASE WHEN s.payment_type = 'utang' THEN s.total_amount ELSE 0 END), 0) AS utang_total,
+        COALESCE(SUM(CASE WHEN s.payment_type = 'gcash' THEN s.total_amount ELSE 0 END), 0) AS gcash_total,
+        COALESCE(SUM(CASE WHEN s.payment_type = 'maya' THEN s.total_amount ELSE 0 END), 0) AS maya_total,
         COALESCE(SUM(CASE WHEN s.payment_type = 'cash' THEN 1 ELSE 0 END), 0) AS cash_count,
-        COALESCE(SUM(CASE WHEN s.payment_type = 'utang' THEN 1 ELSE 0 END), 0) AS utang_count
+        COALESCE(SUM(CASE WHEN s.payment_type = 'utang' THEN 1 ELSE 0 END), 0) AS utang_count,
+        COALESCE(SUM(CASE WHEN s.payment_type = 'gcash' THEN 1 ELSE 0 END), 0) AS gcash_count,
+        COALESCE(SUM(CASE WHEN s.payment_type = 'maya' THEN 1 ELSE 0 END), 0) AS maya_count
       FROM sales s ${whereClause}`
     )
     .bind(...params)
@@ -714,9 +723,36 @@ app.get('/api/dashboard', async (c) => {
     transaction_count: 0,
     cash_total: 0,
     utang_total: 0,
+    gcash_total: 0,
+    maya_total: 0,
     cash_count: 0,
     utang_count: 0,
+    gcash_count: 0,
+    maya_count: 0,
   };
+
+  // Period expenses & service fees
+  const dateConds: string[] = ['user_id = ?'];
+  const dateParams: unknown[] = [user.id];
+  if (yearParam !== 'all') {
+    dateConds.push("strftime('%Y', created_at) = ?");
+    dateParams.push(yearParam.padStart(4, '0'));
+  }
+  if (monthParam !== 'all') {
+    dateConds.push("strftime('%m', created_at) = ?");
+    dateParams.push(monthParam.padStart(2, '0'));
+  }
+  const dateWhere = `WHERE ${dateConds.join(' AND ')}`;
+
+  const expenseRow = (await db
+    .prepare(`SELECT COALESCE(SUM(amount), 0) AS expenses_total FROM expenses ${dateWhere}`)
+    .bind(...dateParams)
+    .first<{ expenses_total: number }>()) || { expenses_total: 0 };
+
+  const serviceRow = (await db
+    .prepare(`SELECT COALESCE(SUM(fee), 0) AS service_fees_total FROM service_transactions ${dateWhere}`)
+    .bind(...dateParams)
+    .first<{ service_fees_total: number }>()) || { service_fees_total: 0 };
 
   const itemsSoldRow = (await db
     .prepare(
@@ -733,6 +769,9 @@ app.get('/api/dashboard', async (c) => {
       `SELECT
         COALESCE(SUM(total_amount), 0) AS today_sales,
         COALESCE(SUM(total_amount - total_cost), 0) AS today_profit,
+        COALESCE(SUM(CASE WHEN payment_type = 'cash' THEN total_amount ELSE 0 END), 0) AS today_cash_sales,
+        COALESCE(SUM(CASE WHEN payment_type = 'gcash' THEN total_amount ELSE 0 END), 0) AS today_gcash_sales,
+        COALESCE(SUM(CASE WHEN payment_type = 'maya' THEN total_amount ELSE 0 END), 0) AS today_maya_sales,
         COUNT(*) AS today_transactions
        FROM sales
        WHERE user_id = ? AND status = 'completed' AND date(created_at) = date('now', '+8 hours')`
@@ -741,8 +780,35 @@ app.get('/api/dashboard', async (c) => {
     .first<Record<string, number>>()) || {
     today_sales: 0,
     today_profit: 0,
+    today_cash_sales: 0,
+    today_gcash_sales: 0,
+    today_maya_sales: 0,
     today_transactions: 0,
   };
+
+  const todayExpensesRow = (await db
+    .prepare(
+      "SELECT COALESCE(SUM(amount), 0) AS today_expenses FROM expenses WHERE user_id = ? AND date(created_at) = date('now', '+8 hours')"
+    )
+    .bind(user.id)
+    .first<{ today_expenses: number }>()) || { today_expenses: 0 };
+
+  const todayServiceRow = (await db
+    .prepare(
+      "SELECT COALESCE(SUM(fee), 0) AS today_service_fees FROM service_transactions WHERE user_id = ? AND date(created_at) = date('now', '+8 hours')"
+    )
+    .bind(user.id)
+    .first<{ today_service_fees: number }>()) || { today_service_fees: 0 };
+
+  const todayUtangCollectedRow = (await db
+    .prepare(
+      `SELECT COALESCE(SUM(up.amount), 0) AS today_utang_collected
+       FROM utang_payments up
+       JOIN utang_records ur ON ur.id = up.utang_id
+       WHERE ur.user_id = ? AND date(up.created_at) = date('now', '+8 hours')`
+    )
+    .bind(user.id)
+    .first<{ today_utang_collected: number }>()) || { today_utang_collected: 0 };
 
   let chartMode: 'daily' | 'monthly' | 'yearly' = 'monthly';
   let chartData: unknown[] = [];
@@ -879,6 +945,17 @@ app.get('/api/dashboard', async (c) => {
     .bind(user.id)
     .all();
 
+  const expiringSoonRes = await db
+    .prepare(
+      `SELECT * FROM products
+       WHERE user_id = ? AND expiry_date IS NOT NULL AND expiry_date != ''
+         AND date(expiry_date) <= date('now', '+8 hours', '+14 days')
+       ORDER BY date(expiry_date) ASC, name ASC
+       LIMIT 15`
+    )
+    .bind(user.id)
+    .all();
+
   const recentSalesRes = await db
     .prepare(
       `SELECT s.*,
@@ -894,6 +971,19 @@ app.get('/api/dashboard', async (c) => {
       ? Number(((periodStats.profit / periodStats.revenue) * 100).toFixed(1))
       : 0;
 
+  const netProfit = Number(
+    (periodStats.profit + serviceRow.service_fees_total - expenseRow.expenses_total).toFixed(2)
+  );
+
+  const expectedDrawerCash = Number(
+    (
+      todayStats.today_cash_sales +
+      todayUtangCollectedRow.today_utang_collected +
+      todayServiceRow.today_service_fees -
+      todayExpensesRow.today_expenses
+    ).toFixed(2)
+  );
+
   return c.json({
     filter: { year: yearParam, month: monthParam },
     availableYears,
@@ -901,8 +991,20 @@ app.get('/api/dashboard', async (c) => {
       ...periodStats,
       items_sold: itemsSoldRow.items_sold,
       margin_pct: marginPct,
+      expenses_total: expenseRow.expenses_total,
+      service_fees_total: serviceRow.service_fees_total,
+      net_profit: netProfit,
     },
     today: todayStats,
+    shiftSummary: {
+      cash_sales: todayStats.today_cash_sales,
+      gcash_sales: todayStats.today_gcash_sales,
+      maya_sales: todayStats.today_maya_sales,
+      utang_collected: todayUtangCollectedRow.today_utang_collected,
+      service_fees: todayServiceRow.today_service_fees,
+      expenses: todayExpensesRow.today_expenses,
+      expected_drawer_cash: expectedDrawerCash,
+    },
     chartMode,
     chartData,
     topProducts: topProductsRes.results,
@@ -910,6 +1012,7 @@ app.get('/api/dashboard', async (c) => {
     ...utangSummary,
     ...inventoryStats,
     lowStockItems: lowStockRes.results,
+    expiringSoonItems: expiringSoonRes.results,
     recentSales: recentSalesRes.results,
   });
 });
@@ -968,17 +1071,19 @@ app.post('/api/products', async (c) => {
       selling_price = 0,
       stock_qty = 0,
       low_stock_threshold = 5,
+      expiry_date = null,
     } = body;
 
     if (!name || !String(name).trim()) {
       return c.json({ error: 'Product name is required' }, 400);
     }
     const cleanBarcode = barcode && String(barcode).trim() ? String(barcode).trim() : null;
+    const cleanExpiry = expiry_date && String(expiry_date).trim() ? String(expiry_date).trim() : null;
     const qty = Math.max(0, Math.floor(Number(stock_qty) || 0));
 
     const res = await c.env.DB.prepare(
-      `INSERT INTO products (user_id, name, barcode, category, unit, cost_price, selling_price, stock_qty, low_stock_threshold)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO products (user_id, name, barcode, category, unit, cost_price, selling_price, stock_qty, low_stock_threshold, expiry_date)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
       .bind(
         user.id,
@@ -989,7 +1094,8 @@ app.post('/api/products', async (c) => {
         Number(cost_price) || 0,
         Number(selling_price) || 0,
         qty,
-        Math.max(0, Math.floor(Number(low_stock_threshold) || 5))
+        Math.max(0, Math.floor(Number(low_stock_threshold) || 5)),
+        cleanExpiry
       )
       .run();
 
@@ -1033,15 +1139,17 @@ app.put('/api/products/:id', async (c) => {
     const selling_price = body.selling_price ?? existing.selling_price;
     const stock_qty = body.stock_qty ?? existing.stock_qty;
     const low_stock_threshold = body.low_stock_threshold ?? existing.low_stock_threshold;
+    const expiry_date = body.expiry_date !== undefined ? body.expiry_date : existing.expiry_date;
 
     if (!String(name).trim()) return c.json({ error: 'Product name is required' }, 400);
     const cleanBarcode = barcode && String(barcode).trim() ? String(barcode).trim() : null;
+    const cleanExpiry = expiry_date && String(expiry_date).trim() ? String(expiry_date).trim() : null;
     const newStock = Math.max(0, Math.floor(Number(stock_qty)));
 
     await c.env.DB.prepare(
       `UPDATE products
        SET name = ?, barcode = ?, category = ?, unit = ?, cost_price = ?, selling_price = ?,
-           stock_qty = ?, low_stock_threshold = ?, updated_at = datetime('now', '+8 hours')
+           stock_qty = ?, low_stock_threshold = ?, expiry_date = ?, updated_at = datetime('now', '+8 hours')
        WHERE id = ? AND user_id = ?`
     )
       .bind(
@@ -1053,6 +1161,7 @@ app.put('/api/products/:id', async (c) => {
         Number(selling_price) || 0,
         newStock,
         Math.max(0, Math.floor(Number(low_stock_threshold) || 0)),
+        cleanExpiry,
         id,
         user.id
       )
@@ -1186,6 +1295,7 @@ app.post('/api/sales', async (c) => {
     const {
       items = [],
       payment_type = 'cash',
+      payment_ref = '',
       cash_received = 0,
       customer_name = '',
       customer_phone = '',
@@ -1195,7 +1305,7 @@ app.post('/api/sales', async (c) => {
     if (!Array.isArray(items) || items.length === 0) {
       return c.json({ error: 'Cart cannot be empty' }, 400);
     }
-    if (!['cash', 'utang'].includes(payment_type)) {
+    if (!['cash', 'utang', 'gcash', 'maya'].includes(payment_type)) {
       return c.json({ error: 'Invalid payment type' }, 400);
     }
     if (payment_type === 'utang' && !String(customer_name).trim()) {
@@ -1260,19 +1370,23 @@ app.post('/api/sales', async (c) => {
         );
       }
       changeAmount = Number((cashReceivedNum - totalAmount).toFixed(2));
+    } else if (payment_type === 'gcash' || payment_type === 'maya') {
+      cashReceivedNum = totalAmount;
+      changeAmount = 0;
     } else {
       cashReceivedNum = 0;
     }
 
     const saleRes = await c.env.DB.prepare(
-      `INSERT INTO sales (user_id, total_amount, total_cost, payment_type, cash_received, change_amount, customer_name)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO sales (user_id, total_amount, total_cost, payment_type, payment_ref, cash_received, change_amount, customer_name)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
     )
       .bind(
         user.id,
         totalAmount,
         totalCost,
         payment_type,
+        payment_ref ? String(payment_ref).trim() : null,
         cashReceivedNum,
         changeAmount,
         customer_name ? String(customer_name).trim() : null
@@ -1503,6 +1617,210 @@ app.delete('/api/utang/:id', async (c) => {
     .run();
   if (res.meta.changes === 0) return c.json({ error: 'Utang record not found' }, 404);
   return c.json({ ok: true });
+});
+
+// Store Expenses (Gastos)
+app.get('/api/expenses', async (c) => {
+  const user = c.get('user');
+  const year = c.req.query('year') || '';
+  const month = c.req.query('month') || '';
+  const conds: string[] = ['user_id = ?'];
+  const params: unknown[] = [user.id];
+  if (year && year !== 'all') {
+    conds.push("strftime('%Y', created_at) = ?");
+    params.push(String(year).padStart(4, '0'));
+  }
+  if (month && month !== 'all') {
+    conds.push("strftime('%m', created_at) = ?");
+    params.push(String(month).padStart(2, '0'));
+  }
+  const res = await c.env.DB.prepare(
+    `SELECT * FROM expenses WHERE ${conds.join(' AND ')} ORDER BY id DESC LIMIT 200`
+  )
+    .bind(...params)
+    .all();
+  return c.json(res.results);
+});
+
+app.post('/api/expenses', async (c) => {
+  const user = c.get('user');
+  const { category = 'Restock/Bodega', description = '', amount } = await c.req.json();
+  const amt = Number(amount);
+  if (!String(description).trim()) return c.json({ error: 'Description is required' }, 400);
+  if (!Number.isFinite(amt) || amt <= 0) {
+    return c.json({ error: 'Amount must be greater than 0' }, 400);
+  }
+  const res = await c.env.DB.prepare(
+    'INSERT INTO expenses (user_id, category, description, amount) VALUES (?, ?, ?, ?)'
+  )
+    .bind(user.id, String(category).trim(), String(description).trim(), Number(amt.toFixed(2)))
+    .run();
+  const created = await c.env.DB.prepare('SELECT * FROM expenses WHERE id = ?')
+    .bind(res.meta.last_row_id)
+    .first();
+  return c.json(created, 201);
+});
+
+app.delete('/api/expenses/:id', async (c) => {
+  const user = c.get('user');
+  const id = Number(c.req.param('id'));
+  const res = await c.env.DB.prepare('DELETE FROM expenses WHERE id = ? AND user_id = ?')
+    .bind(id, user.id)
+    .run();
+  if (res.meta.changes === 0) return c.json({ error: 'Expense not found' }, 404);
+  return c.json({ ok: true });
+});
+
+// E-Load & GCash Cash-In / Cash-Out Services
+app.get('/api/services', async (c) => {
+  const user = c.get('user');
+  const year = c.req.query('year') || '';
+  const month = c.req.query('month') || '';
+  const serviceType = c.req.query('type') || '';
+  const conds: string[] = ['user_id = ?'];
+  const params: unknown[] = [user.id];
+  if (serviceType && serviceType !== 'all') {
+    conds.push('service_type = ?');
+    params.push(serviceType);
+  }
+  if (year && year !== 'all') {
+    conds.push("strftime('%Y', created_at) = ?");
+    params.push(String(year).padStart(4, '0'));
+  }
+  if (month && month !== 'all') {
+    conds.push("strftime('%m', created_at) = ?");
+    params.push(String(month).padStart(2, '0'));
+  }
+  const res = await c.env.DB.prepare(
+    `SELECT * FROM service_transactions WHERE ${conds.join(' AND ')} ORDER BY id DESC LIMIT 200`
+  )
+    .bind(...params)
+    .all();
+  return c.json(res.results);
+});
+
+app.post('/api/services', async (c) => {
+  const user = c.get('user');
+  const {
+    service_type = 'eload',
+    provider_or_customer = '',
+    amount,
+    fee = 0,
+    reference_no = '',
+  } = await c.req.json();
+  if (!['eload', 'gcash_in', 'gcash_out'].includes(service_type)) {
+    return c.json({ error: 'Invalid service type' }, 400);
+  }
+  const amt = Number(amount);
+  const feeAmt = Number(fee) || 0;
+  if (!String(provider_or_customer).trim()) {
+    return c.json({ error: 'Provider, number, or customer is required' }, 400);
+  }
+  if (!Number.isFinite(amt) || amt <= 0) {
+    return c.json({ error: 'Amount must be greater than 0' }, 400);
+  }
+  const res = await c.env.DB.prepare(
+    `INSERT INTO service_transactions (user_id, service_type, provider_or_customer, amount, fee, reference_no)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  )
+    .bind(
+      user.id,
+      service_type,
+      String(provider_or_customer).trim(),
+      Number(amt.toFixed(2)),
+      Number(Math.max(0, feeAmt).toFixed(2)),
+      reference_no ? String(reference_no).trim() : null
+    )
+    .run();
+  const created = await c.env.DB.prepare('SELECT * FROM service_transactions WHERE id = ?')
+    .bind(res.meta.last_row_id)
+    .first();
+  return c.json(created, 201);
+});
+
+app.delete('/api/services/:id', async (c) => {
+  const user = c.get('user');
+  const id = Number(c.req.param('id'));
+  const res = await c.env.DB.prepare('DELETE FROM service_transactions WHERE id = ? AND user_id = ?')
+    .bind(id, user.id)
+    .run();
+  if (res.meta.changes === 0) return c.json({ error: 'Service transaction not found' }, 404);
+  return c.json({ ok: true });
+});
+
+// CSV Export
+function toCsv(headers: string[], rows: Record<string, unknown>[]): string {
+  const esc = (v: unknown) => {
+    const s = v === null || v === undefined ? '' : String(v);
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  return [headers.join(','), ...rows.map((r) => headers.map((h) => esc(r[h])).join(','))].join('\n');
+}
+
+app.get('/api/export/:type', async (c) => {
+  const user = c.get('user');
+  const type = c.req.param('type');
+
+  let csv = '';
+  let filename = `tindahan-${type}.csv`;
+
+  if (type === 'products') {
+    const res = await c.env.DB.prepare(
+      'SELECT id, name, barcode, category, unit, cost_price, selling_price, stock_qty, low_stock_threshold, expiry_date, updated_at FROM products WHERE user_id = ? ORDER BY name ASC'
+    )
+      .bind(user.id)
+      .all<Record<string, unknown>>();
+    csv = toCsv(
+      ['id', 'name', 'barcode', 'category', 'unit', 'cost_price', 'selling_price', 'stock_qty', 'low_stock_threshold', 'expiry_date', 'updated_at'],
+      res.results
+    );
+  } else if (type === 'sales') {
+    const res = await c.env.DB.prepare(
+      'SELECT id, total_amount, total_cost, payment_type, payment_ref, cash_received, change_amount, customer_name, status, cancel_reason, created_at FROM sales WHERE user_id = ? ORDER BY id DESC'
+    )
+      .bind(user.id)
+      .all<Record<string, unknown>>();
+    csv = toCsv(
+      ['id', 'total_amount', 'total_cost', 'payment_type', 'payment_ref', 'cash_received', 'change_amount', 'customer_name', 'status', 'cancel_reason', 'created_at'],
+      res.results
+    );
+  } else if (type === 'utang') {
+    const res = await c.env.DB.prepare(
+      'SELECT id, customer_name, phone, total_owed, paid_amount, status, notes, created_at, updated_at FROM utang_records WHERE user_id = ? ORDER BY id DESC'
+    )
+      .bind(user.id)
+      .all<Record<string, unknown>>();
+    csv = toCsv(
+      ['id', 'customer_name', 'phone', 'total_owed', 'paid_amount', 'status', 'notes', 'created_at', 'updated_at'],
+      res.results
+    );
+  } else if (type === 'expenses') {
+    const res = await c.env.DB.prepare(
+      'SELECT id, category, description, amount, created_at FROM expenses WHERE user_id = ? ORDER BY id DESC'
+    )
+      .bind(user.id)
+      .all<Record<string, unknown>>();
+    csv = toCsv(['id', 'category', 'description', 'amount', 'created_at'], res.results);
+  } else if (type === 'services') {
+    const res = await c.env.DB.prepare(
+      'SELECT id, service_type, provider_or_customer, amount, fee, reference_no, created_at FROM service_transactions WHERE user_id = ? ORDER BY id DESC'
+    )
+      .bind(user.id)
+      .all<Record<string, unknown>>();
+    csv = toCsv(
+      ['id', 'service_type', 'provider_or_customer', 'amount', 'fee', 'reference_no', 'created_at'],
+      res.results
+    );
+  } else {
+    return c.json({ error: 'Unknown export type' }, 400);
+  }
+
+  return new Response(csv, {
+    headers: {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${filename}"`,
+    },
+  });
 });
 
 // Serve static SPA assets for all non-API routes

@@ -3,14 +3,18 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Calendar,
+  CalendarClock,
+  Download,
+  Banknote,
   PackagePlus,
   ScanBarcode,
+  Wallet,
 } from 'lucide-react';
 import { api } from '../api';
 import { MONTHS, formatPeso, type ChartPoint, type DashboardData, type Product } from '../types';
 
 interface DashboardViewProps {
-  onNavigate: (tab: 'pos' | 'inventory' | 'utang' | 'labels' | 'history') => void;
+  onNavigate: (tab: 'pos' | 'inventory' | 'utang' | 'labels' | 'history' | 'services') => void;
   onQuickRestock: (product: Product) => void;
   refreshKey: number;
 }
@@ -225,29 +229,60 @@ export function DashboardView({ onNavigate, onQuickRestock, refreshKey }: Dashbo
               {formatPeso(data.period.revenue)}
             </p>
 
-            <div className="mt-4 grid grid-cols-2 gap-4 border-t border-[#EEEAE2] pt-4">
+            <div className="mt-4 grid grid-cols-2 gap-3 border-t border-[#EEEAE2] pt-4">
               <div>
-                <span className="text-xs text-[#5A6B64]">Estimated profit</span>
-                <p className="tabular-nums mt-0.5 text-lg font-bold text-[#0D7A5F] sm:text-xl">
-                  {formatPeso(data.period.profit)}
+                <span className="text-xs text-[#5A6B64]">True net profit</span>
+                <p
+                  className={`tabular-nums mt-0.5 text-lg font-extrabold sm:text-xl ${
+                    data.period.net_profit >= 0 ? 'text-[#0D7A5F]' : 'text-[#B91C1C]'
+                  }`}
+                >
+                  {formatPeso(data.period.net_profit)}
+                </p>
+                <p className="tabular-nums text-[11px] text-[#5A6B64]">
+                  Gross {formatPeso(data.period.profit)} · Margin {data.period.margin_pct}%
                 </p>
               </div>
-              <div>
-                <span className="text-xs text-[#5A6B64]">Profit margin</span>
-                <p className="tabular-nums mt-0.5 text-lg font-bold text-[#142620] sm:text-xl">
-                  {data.period.margin_pct}%
-                </p>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[#5A6B64]">Service fees</span>
+                  <span className="tabular-nums font-bold text-[#0D7A5F]">
+                    +{formatPeso(data.period.service_fees_total)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-[#5A6B64]">Expenses</span>
+                  <span className="tabular-nums font-bold text-[#B91C1C]">
+                    -{formatPeso(data.period.expenses_total)}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('services')}
+                  className="text-[11px] font-semibold text-[#0D7A5F] hover:underline"
+                >
+                  Manage services &amp; gastos →
+                </button>
               </div>
             </div>
           </div>
 
-          {/* Cash vs Utang Split Bar */}
+          {/* Payment Methods Split Bar */}
           <div className="mt-5 border-t border-[#EEEAE2] pt-4">
-            <div className="flex flex-wrap items-center justify-between gap-1 text-xs font-medium">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs font-medium">
               <span className="text-[#142620]">
                 Cash: <strong className="tabular-nums">{formatPeso(data.period.cash_total)}</strong>{' '}
                 ({data.period.cash_count})
               </span>
+              {(data.period.gcash_total > 0 || data.period.maya_total > 0) && (
+                <span className="text-[#007DFE]">
+                  E-Wallet:{' '}
+                  <strong className="tabular-nums">
+                    {formatPeso(data.period.gcash_total + data.period.maya_total)}
+                  </strong>{' '}
+                  ({data.period.gcash_count + data.period.maya_count})
+                </span>
+              )}
               <span className="text-[#C25E00]">
                 Utang: <strong className="tabular-nums">{formatPeso(data.period.utang_total)}</strong>{' '}
                 ({data.period.utang_count})
@@ -328,6 +363,132 @@ export function DashboardView({ onNavigate, onQuickRestock, refreshKey }: Dashbo
               {data.out_of_stock_count} out · {data.low_stock_count} low
             </p>
           </button>
+        </div>
+      </section>
+
+      {/* End-of-Day Cash Drawer Summary, Expiring Soon & CSV Exports */}
+      <section className="grid gap-4 lg:grid-cols-12">
+        {/* End-of-Day Cash Drawer Summary */}
+        <div className="rounded-xl border border-[#DCD7CD] bg-white p-4 sm:p-5 lg:col-span-5">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 text-base font-bold text-[#142620]">
+              <Banknote className="h-4 w-4 text-[#0D7A5F]" />
+              Today&apos;s Shift &amp; Cash Drawer
+            </h3>
+            <span className="rounded-full bg-[#ECFDF5] px-2.5 py-0.5 text-[11px] font-bold text-[#0D7A5F]">
+              End-of-Day
+            </span>
+          </div>
+
+          <dl className="mt-3 space-y-2 text-xs">
+            <div className="flex items-center justify-between">
+              <dt className="text-[#5A6B64]">Cash sales</dt>
+              <dd className="tabular-nums font-semibold text-[#142620]">
+                {formatPeso(data.shiftSummary.cash_sales)}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between">
+              <dt className="text-[#5A6B64]">Utang collected today</dt>
+              <dd className="tabular-nums font-semibold text-[#0D7A5F]">
+                +{formatPeso(data.shiftSummary.utang_collected)}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between">
+              <dt className="text-[#5A6B64]">Service fees (E-Load / GCash)</dt>
+              <dd className="tabular-nums font-semibold text-[#0D7A5F]">
+                +{formatPeso(data.shiftSummary.service_fees)}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between">
+              <dt className="text-[#5A6B64]">Store expenses (Gastos)</dt>
+              <dd className="tabular-nums font-semibold text-[#B91C1C]">
+                -{formatPeso(data.shiftSummary.expenses)}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between border-t border-[#EEEAE2] pt-2 text-sm">
+              <dt className="font-bold text-[#142620]">Expected cash in drawer</dt>
+              <dd className="tabular-nums font-extrabold text-[#0D7A5F]">
+                {formatPeso(data.shiftSummary.expected_drawer_cash)}
+              </dd>
+            </div>
+            {(data.shiftSummary.gcash_sales > 0 || data.shiftSummary.maya_sales > 0) && (
+              <div className="flex items-center justify-between pt-1 text-[11px] text-[#5A6B64]">
+                <dt>E-Wallets today (non-cash)</dt>
+                <dd className="tabular-nums font-semibold">
+                  GCash {formatPeso(data.shiftSummary.gcash_sales)} · Maya{' '}
+                  {formatPeso(data.shiftSummary.maya_sales)}
+                </dd>
+              </div>
+            )}
+          </dl>
+        </div>
+
+        {/* Expiring Soon Alerts */}
+        <div className="rounded-xl border border-[#DCD7CD] bg-white p-4 sm:p-5 lg:col-span-4">
+          <div className="flex items-center justify-between">
+            <h3 className="flex items-center gap-2 text-base font-bold text-[#142620]">
+              <CalendarClock className="h-4 w-4 text-[#B91C1C]" />
+              Expiring Soon
+            </h3>
+            <button
+              type="button"
+              onClick={() => onNavigate('inventory')}
+              className="text-xs font-semibold text-[#0D7A5F] hover:underline"
+            >
+              Inventory →
+            </button>
+          </div>
+          <p className="mt-0.5 text-xs text-[#5A6B64]">Within 14 days or already expired</p>
+
+          {data.expiringSoonItems.length === 0 ? (
+            <p className="mt-5 text-sm text-[#5A6B64]">No products expiring soon.</p>
+          ) : (
+            <ul className="mt-3 divide-y divide-[#EEEAE2]">
+              {data.expiringSoonItems.slice(0, 4).map((item) => (
+                <li key={item.id} className="flex items-center justify-between gap-2 py-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-bold text-[#142620]">{item.name}</p>
+                    <p className="text-[11px] text-[#5A6B64]">
+                      {item.stock_qty} {item.unit} left
+                    </p>
+                  </div>
+                  <span className="shrink-0 rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-bold text-[#B91C1C]">
+                    {item.expiry_date}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        {/* Quick CSV Exports */}
+        <div className="rounded-xl border border-[#DCD7CD] bg-white p-4 sm:p-5 lg:col-span-3">
+          <h3 className="flex items-center gap-2 text-base font-bold text-[#142620]">
+            <Wallet className="h-4 w-4 text-[#0D7A5F]" />
+            Export Reports
+          </h3>
+          <p className="mt-0.5 text-xs text-[#5A6B64]">Download CSV spreadsheets</p>
+
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            {(
+              [
+                { key: 'sales', label: 'Sales' },
+                { key: 'products', label: 'Products' },
+                { key: 'utang', label: 'Utang' },
+                { key: 'expenses', label: 'Expenses' },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => api.downloadCsv(item.key)}
+                className="pressable inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[#DCD7CD] bg-[#FAF8F4] px-3 text-xs font-bold text-[#142620] hover:border-[#0D7A5F] hover:bg-[#ECFDF5]"
+              >
+                <Download className="h-3.5 w-3.5 text-[#0D7A5F]" />
+                {item.label}
+              </button>
+            ))}
+          </div>
         </div>
       </section>
 

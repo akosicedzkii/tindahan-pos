@@ -3,9 +3,11 @@ import type {
   AdminUserRecord,
   AuthUser,
   DashboardData,
+  Expense,
   IssueReport,
   Product,
   Sale,
+  ServiceTransaction,
   UtangRecord,
 } from './types';
 
@@ -178,7 +180,8 @@ export const api = {
 
   createSale: (body: {
     items: { product_id: number; qty: number }[];
-    payment_type: 'cash' | 'utang';
+    payment_type: 'cash' | 'utang' | 'gcash' | 'maya';
+    payment_ref?: string;
     cash_received?: number;
     customer_name?: string;
     customer_phone?: string;
@@ -204,4 +207,54 @@ export const api = {
 
   deleteUtang: (id: number) =>
     request<{ ok: boolean }>(`/api/utang/${id}`, { method: 'DELETE' }),
+
+  expenses: {
+    list: (params?: { year?: string; month?: string }) => {
+      const q = new URLSearchParams();
+      if (params?.year && params.year !== 'all') q.set('year', params.year);
+      if (params?.month && params.month !== 'all') q.set('month', params.month);
+      const qs = q.toString();
+      return request<Expense[]>(`/api/expenses${qs ? `?${qs}` : ''}`);
+    },
+    create: (body: { category: string; description: string; amount: number }) =>
+      request<Expense>('/api/expenses', { method: 'POST', body: JSON.stringify(body) }),
+    delete: (id: number) => request<{ ok: boolean }>(`/api/expenses/${id}`, { method: 'DELETE' }),
+  },
+
+  services: {
+    list: (params?: { year?: string; month?: string; type?: string }) => {
+      const q = new URLSearchParams();
+      if (params?.type && params.type !== 'all') q.set('type', params.type);
+      if (params?.year && params.year !== 'all') q.set('year', params.year);
+      if (params?.month && params.month !== 'all') q.set('month', params.month);
+      const qs = q.toString();
+      return request<ServiceTransaction[]>(`/api/services${qs ? `?${qs}` : ''}`);
+    },
+    create: (body: {
+      service_type: 'eload' | 'gcash_in' | 'gcash_out';
+      provider_or_customer: string;
+      amount: number;
+      fee: number;
+      reference_no?: string;
+    }) => request<ServiceTransaction>('/api/services', { method: 'POST', body: JSON.stringify(body) }),
+    delete: (id: number) => request<{ ok: boolean }>(`/api/services/${id}`, { method: 'DELETE' }),
+  },
+
+  downloadCsv: async (type: 'sales' | 'products' | 'utang' | 'expenses' | 'services') => {
+    const token = getStoredToken();
+    const res = await fetch(`/api/export/${type}`, {
+      credentials: 'same-origin',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error('Export failed');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `tindahan-${type}-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
 };

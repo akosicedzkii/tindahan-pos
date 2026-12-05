@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS products (
   selling_price REAL NOT NULL DEFAULT 0,
   stock_qty INTEGER NOT NULL DEFAULT 0,
   low_stock_threshold INTEGER NOT NULL DEFAULT 5,
+  expiry_date TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now', '+8 hours')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now', '+8 hours')),
   UNIQUE(user_id, barcode)
@@ -44,7 +45,8 @@ CREATE TABLE IF NOT EXISTS sales (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   total_amount REAL NOT NULL,
   total_cost REAL NOT NULL DEFAULT 0,
-  payment_type TEXT NOT NULL CHECK (payment_type IN ('cash', 'utang')),
+  payment_type TEXT NOT NULL CHECK (payment_type IN ('cash', 'utang', 'gcash', 'maya')),
+  payment_ref TEXT,
   cash_received REAL NOT NULL DEFAULT 0,
   change_amount REAL NOT NULL DEFAULT 0,
   customer_name TEXT,
@@ -93,6 +95,26 @@ CREATE TABLE IF NOT EXISTS stock_movements (
   type TEXT NOT NULL CHECK (type IN ('in', 'out', 'adjustment', 'sale')),
   qty_change INTEGER NOT NULL,
   note TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now', '+8 hours'))
+);
+
+CREATE TABLE IF NOT EXISTS expenses (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  category TEXT NOT NULL DEFAULT 'Restock/Bodega',
+  description TEXT NOT NULL,
+  amount REAL NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now', '+8 hours'))
+);
+
+CREATE TABLE IF NOT EXISTS service_transactions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  service_type TEXT NOT NULL CHECK (service_type IN ('eload', 'gcash_in', 'gcash_out')),
+  provider_or_customer TEXT NOT NULL,
+  amount REAL NOT NULL,
+  fee REAL NOT NULL DEFAULT 0,
+  reference_no TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now', '+8 hours'))
 );
 

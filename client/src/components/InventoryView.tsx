@@ -8,11 +8,24 @@ import {
   PackagePlus,
   QrCode,
   AlertTriangle,
+  CalendarClock,
 } from 'lucide-react';
 import { api } from '../api';
 import { CATEGORIES, UNITS, formatPeso, type Product } from '../types';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { Modal } from './Modal';
+
+function getExpiryStatus(expiryDate?: string | null): 'expired' | 'soon' | 'ok' | null {
+  if (!expiryDate) return null;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const exp = new Date(`${expiryDate}T00:00:00`);
+  if (Number.isNaN(exp.getTime())) return null;
+  const diffDays = Math.ceil((exp.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+  if (diffDays < 0) return 'expired';
+  if (diffDays <= 14) return 'soon';
+  return 'ok';
+}
 
 interface InventoryViewProps {
   onInventoryChanged: () => void;
@@ -30,6 +43,7 @@ interface ProductFormState {
   selling_price: string;
   stock_qty: string;
   low_stock_threshold: string;
+  expiry_date: string;
 }
 
 const emptyForm: ProductFormState = {
@@ -41,6 +55,7 @@ const emptyForm: ProductFormState = {
   selling_price: '',
   stock_qty: '0',
   low_stock_threshold: '5',
+  expiry_date: '',
 };
 
 export function InventoryView({
@@ -53,6 +68,7 @@ export function InventoryView({
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('All');
   const [lowStockOnly, setLowStockOnly] = useState(false);
+  const [expiringSoonOnly, setExpiringSoonOnly] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Add/Edit modal
@@ -92,14 +108,16 @@ export function InventoryView({
     return products.filter((p) => {
       const matchCat = category === 'All' || p.category === category;
       const matchLow = !lowStockOnly || p.stock_qty <= p.low_stock_threshold;
+      const expStatus = getExpiryStatus(p.expiry_date);
+      const matchExp = !expiringSoonOnly || expStatus === 'expired' || expStatus === 'soon';
       const q = search.trim().toLowerCase();
       const matchSearch =
         !q ||
         p.name.toLowerCase().includes(q) ||
         (p.barcode && p.barcode.toLowerCase().includes(q));
-      return matchCat && matchLow && matchSearch;
+      return matchCat && matchLow && matchExp && matchSearch;
     });
-  }, [products, category, lowStockOnly, search]);
+  }, [products, category, lowStockOnly, expiringSoonOnly, search]);
 
   const openAddModal = (prefillBarcode = '') => {
     setEditingProduct(null);
@@ -119,6 +137,7 @@ export function InventoryView({
       selling_price: String(p.selling_price),
       stock_qty: String(p.stock_qty),
       low_stock_threshold: String(p.low_stock_threshold),
+      expiry_date: p.expiry_date || '',
     });
     setErrorMsg(null);
     setFormOpen(true);
@@ -148,6 +167,7 @@ export function InventoryView({
         selling_price: Number(form.selling_price) || 0,
         stock_qty: Number(form.stock_qty) || 0,
         low_stock_threshold: Number(form.low_stock_threshold) || 5,
+        expiry_date: form.expiry_date.trim() || null,
       };
       if (editingProduct) {
         await api.updateProduct(editingProduct.id, payload);
@@ -276,18 +296,32 @@ export function InventoryView({
             </button>
           ))}
         </div>
-        <button
-          type="button"
-          onClick={() => setLowStockOnly((v) => !v)}
-          className={`pressable inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-semibold sm:w-auto ${
-            lowStockOnly
-              ? 'bg-[#C25E00] text-white'
-              : 'border border-[#DCD7CD] bg-white text-[#5A6B64]'
-          }`}
-        >
-          <AlertTriangle className="h-3.5 w-3.5" />
-          Low Stock Only
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setLowStockOnly((v) => !v)}
+            className={`pressable inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-semibold sm:w-auto ${
+              lowStockOnly
+                ? 'bg-[#C25E00] text-white'
+                : 'border border-[#DCD7CD] bg-white text-[#5A6B64]'
+            }`}
+          >
+            <AlertTriangle className="h-3.5 w-3.5" />
+            Low Stock Only
+          </button>
+          <button
+            type="button"
+            onClick={() => setExpiringSoonOnly((v) => !v)}
+            className={`pressable inline-flex min-h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-semibold sm:w-auto ${
+              expiringSoonOnly
+                ? 'bg-[#B91C1C] text-white'
+                : 'border border-[#DCD7CD] bg-white text-[#5A6B64]'
+            }`}
+          >
+            <CalendarClock className="h-3.5 w-3.5" />
+            Expiring Soon
+          </button>
+        </div>
       </div>
 
       {/* Responsive Table (Desktop) & Cards (Mobile) */}
@@ -315,12 +349,26 @@ export function InventoryView({
             {filtered.map((p) => {
               const isOut = p.stock_qty <= 0;
               const isLow = p.stock_qty > 0 && p.stock_qty <= p.low_stock_threshold;
+              const expStatus = getExpiryStatus(p.expiry_date);
               return (
                 <tr key={p.id} className="hover:bg-stone-50/70">
                   <th scope="row" className="px-4 py-3 font-semibold text-stone-900">
-                    <div>{p.name}</div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span>{p.name}</span>
+                      {expStatus === 'expired' && (
+                        <span className="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-[#B91C1C]">
+                          Expired
+                        </span>
+                      )}
+                      {expStatus === 'soon' && (
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-[#C25E00]">
+                          Exp {p.expiry_date}
+                        </span>
+                      )}
+                    </div>
                     <div className="text-xs font-normal text-stone-500">
                       {p.category} · per {p.unit}
+                      {expStatus === 'ok' && p.expiry_date ? ` · Exp ${p.expiry_date}` : ''}
                     </div>
                   </th>
                   <td className="px-4 py-3 font-mono text-xs text-stone-600">
@@ -387,14 +435,30 @@ export function InventoryView({
         {filtered.map((p) => {
           const isOut = p.stock_qty <= 0;
           const isLow = p.stock_qty > 0 && p.stock_qty <= p.low_stock_threshold;
+          const expStatus = getExpiryStatus(p.expiry_date);
           return (
             <div key={p.id} className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <span className="text-[11px] font-medium text-stone-500">{p.category}</span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-medium text-stone-500">{p.category}</span>
+                    {expStatus === 'expired' && (
+                      <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold text-[#B91C1C]">
+                        Expired
+                      </span>
+                    )}
+                    {expStatus === 'soon' && (
+                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-[#C25E00]">
+                        Exp {p.expiry_date}
+                      </span>
+                    )}
+                  </div>
                   <h3 className="text-sm font-bold text-stone-900">{p.name}</h3>
                   {p.barcode && (
                     <p className="mt-0.5 font-mono text-xs text-stone-500">{p.barcode}</p>
+                  )}
+                  {expStatus === 'ok' && p.expiry_date && (
+                    <p className="mt-0.5 text-xs text-stone-500">Exp: {p.expiry_date}</p>
                   )}
                 </div>
                 <span
@@ -620,6 +684,20 @@ export function InventoryView({
                 className="min-h-[48px] w-full rounded-xl border border-stone-300 px-3.5 text-sm"
               />
             </div>
+          </div>
+
+          <div>
+            <label htmlFor="prod-expiry" className="mb-1 block text-sm font-semibold text-stone-700">
+              Expiry Date (optional)
+            </label>
+            <input
+              id="prod-expiry"
+              name="expiry_date"
+              type="date"
+              value={form.expiry_date}
+              onChange={(e) => setForm({ ...form, expiry_date: e.target.value })}
+              className="min-h-[48px] w-full rounded-xl border border-stone-300 px-3.5 text-sm"
+            />
           </div>
 
           <button

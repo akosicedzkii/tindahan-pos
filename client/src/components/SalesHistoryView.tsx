@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Calendar, Receipt, Ban, AlertTriangle } from 'lucide-react';
+import { Calendar, Receipt, Ban, AlertTriangle, Download } from 'lucide-react';
 import { api } from '../api';
 import { MONTHS, formatPeso, type Sale } from '../types';
 import { Modal } from './Modal';
@@ -15,7 +15,7 @@ export function SalesHistoryView({ refreshKey, onSalesChanged }: SalesHistoryVie
   const currentMonth = String(now.getMonth() + 1).padStart(2, '0');
 
   const [sales, setSales] = useState<Sale[]>([]);
-  const [filter, setFilter] = useState<'all' | 'cash' | 'utang'>('all');
+  const [filter, setFilter] = useState<'all' | 'cash' | 'gcash' | 'maya' | 'utang'>('all');
   const [year, setYear] = useState<string>(currentYear);
   const [month, setMonth] = useState<string>(currentMonth);
   const [loading, setLoading] = useState(true);
@@ -93,8 +93,8 @@ export function SalesHistoryView({ refreshKey, onSalesChanged }: SalesHistoryVie
         </div>
 
         <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-          <div className="grid grid-cols-3 rounded-lg border border-[#DCD7CD] bg-white p-0.5 sm:inline-flex">
-            {(['all', 'cash', 'utang'] as const).map((f) => (
+          <div className="flex flex-wrap rounded-lg border border-[#DCD7CD] bg-white p-0.5 sm:inline-flex">
+            {(['all', 'cash', 'gcash', 'maya', 'utang'] as const).map((f) => (
               <button
                 key={f}
                 type="button"
@@ -105,7 +105,7 @@ export function SalesHistoryView({ refreshKey, onSalesChanged }: SalesHistoryVie
                     : 'text-[#5A6B64] hover:text-[#142620]'
                 }`}
               >
-                {f}
+                {f === 'gcash' ? 'GCash' : f}
               </button>
             ))}
           </div>
@@ -149,6 +149,15 @@ export function SalesHistoryView({ refreshKey, onSalesChanged }: SalesHistoryVie
                 </option>
               ))}
             </select>
+
+            <button
+              type="button"
+              onClick={() => api.downloadCsv('sales')}
+              className="pressable col-span-2 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-[#DCD7CD] bg-white px-3 text-xs font-bold text-[#142620] hover:bg-[#FAF8F4] sm:col-span-1"
+            >
+              <Download className="h-4 w-4 text-[#0D7A5F]" />
+              Export CSV
+            </button>
           </div>
         </div>
       </div>
@@ -186,11 +195,20 @@ export function SalesHistoryView({ refreshKey, onSalesChanged }: SalesHistoryVie
                       className={`rounded-md px-2 py-0.5 text-[11px] font-bold uppercase ${
                         sale.payment_type === 'utang'
                           ? 'bg-amber-100 text-[#C25E00]'
-                          : 'bg-emerald-100 text-[#0D7A5F]'
+                          : sale.payment_type === 'gcash'
+                            ? 'bg-blue-100 text-[#007DFE]'
+                            : sale.payment_type === 'maya'
+                              ? 'bg-emerald-100 text-[#15803D]'
+                              : 'bg-emerald-100 text-[#0D7A5F]'
                       }`}
                     >
                       {sale.payment_type}
                     </span>
+                    {sale.payment_ref && (
+                      <span className="rounded-md bg-[#FAF8F4] px-2 py-0.5 font-mono text-[11px] text-[#5A6B64]">
+                        Ref: {sale.payment_ref}
+                      </span>
+                    )}
                     {isCancelled && (
                       <span className="rounded-md bg-red-100 px-2 py-0.5 text-[11px] font-bold uppercase text-[#B91C1C]">
                         Cancelled

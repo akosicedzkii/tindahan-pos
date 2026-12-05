@@ -65,6 +65,7 @@ export interface Product {
   selling_price: number;
   stock_qty: number;
   low_stock_threshold: number;
+  expiry_date?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -84,7 +85,8 @@ export interface Sale {
   id: number;
   total_amount: number;
   total_cost: number;
-  payment_type: 'cash' | 'utang';
+  payment_type: 'cash' | 'utang' | 'gcash' | 'maya';
+  payment_ref?: string | null;
   cash_received: number;
   change_amount: number;
   customer_name: string | null;
@@ -94,6 +96,24 @@ export interface Sale {
   created_at: string;
   item_count?: number;
   items?: SaleItem[];
+}
+
+export interface Expense {
+  id: number;
+  category: string;
+  description: string;
+  amount: number;
+  created_at: string;
+}
+
+export interface ServiceTransaction {
+  id: number;
+  service_type: 'eload' | 'gcash_in' | 'gcash_out';
+  provider_or_customer: string;
+  amount: number;
+  fee: number;
+  reference_no: string | null;
+  created_at: string;
 }
 
 export interface UtangPayment {
@@ -152,13 +172,32 @@ export interface DashboardData {
     margin_pct: number;
     cash_total: number;
     utang_total: number;
+    gcash_total: number;
+    maya_total: number;
     cash_count: number;
     utang_count: number;
+    gcash_count: number;
+    maya_count: number;
+    expenses_total: number;
+    service_fees_total: number;
+    net_profit: number;
   };
   today: {
     today_sales: number;
     today_profit: number;
+    today_cash_sales: number;
+    today_gcash_sales: number;
+    today_maya_sales: number;
     today_transactions: number;
+  };
+  shiftSummary: {
+    cash_sales: number;
+    gcash_sales: number;
+    maya_sales: number;
+    utang_collected: number;
+    service_fees: number;
+    expenses: number;
+    expected_drawer_cash: number;
   };
   chartMode: 'daily' | 'monthly' | 'yearly';
   chartData: ChartPoint[];
@@ -173,6 +212,7 @@ export interface DashboardData {
   out_of_stock_count: number;
   low_stock_count: number;
   lowStockItems: Product[];
+  expiringSoonItems: Product[];
   recentSales: Sale[];
 }
 
