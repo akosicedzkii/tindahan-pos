@@ -109,6 +109,9 @@ export function LandingView({ onOpenAuth }: LandingViewProps) {
           </div>
 
           <nav aria-label="Landing navigation" className="hidden items-center gap-6 text-sm font-semibold text-[#5A6B64] sm:flex">
+            <a href="#demo" className="hover:text-[#142620]">
+              Demo
+            </a>
             <a href="#features" className="hover:text-[#142620]">
               Features
             </a>
@@ -138,6 +141,9 @@ export function LandingView({ onOpenAuth }: LandingViewProps) {
           aria-label="Mobile landing navigation"
           className="flex items-center justify-center gap-6 border-t border-[#DCD7CD]/60 bg-[#FAF8F4]/90 py-1.5 text-xs font-semibold text-[#5A6B64] sm:hidden"
         >
+          <a href="#demo" className="hover:text-[#142620]">
+            Demo
+          </a>
           <a href="#features" className="hover:text-[#142620]">
             Features
           </a>
@@ -226,6 +232,45 @@ export function LandingView({ onOpenAuth }: LandingViewProps) {
                     <span className="tabular-nums font-bold text-[#0D7A5F]">₱13.00</span>
                   </div>
                 </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 1-Minute Demo Video Section */}
+        <section id="demo" className="border-t border-[#E3DFD7] bg-[#FAF8F4] py-14 sm:py-16">
+          <div className="mx-auto max-w-5xl px-4 sm:px-6">
+            <div className="text-center">
+              <span className="inline-flex items-center rounded-full bg-[#ECFDF5] px-3 py-1 text-xs font-bold text-[#0D7A5F]">
+                1-Minute Walkthrough
+              </span>
+              <h2 className="mt-3 text-2xl font-extrabold tracking-tight text-[#142620] sm:text-3xl">
+                See TindahanPOS in action
+              </h2>
+              <p className="mx-auto mt-2 max-w-2xl text-sm text-[#5A6B64] sm:text-base">
+                Watch how scanning, Cash/GCash/Maya checkout, utang listahan, E-Load fees, gastos, expiry alerts, and offline sync work in 60 seconds.
+              </p>
+            </div>
+
+            <div className="mt-8 overflow-hidden rounded-2xl border border-[#DCD7CD] bg-white p-2 shadow-sm sm:p-3">
+              <video
+                controls
+                playsInline
+                preload="metadata"
+                poster="/demo-poster.png"
+                aria-label="TindahanPOS 1-minute product demo video"
+                className="aspect-video w-full rounded-xl bg-[#F6F4EF] object-cover"
+              >
+                <source src="/demo.mp4" type="video/mp4" />
+                Your browser does not support HTML5 video.
+              </video>
+              <div className="mt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 px-2 pb-1 text-xs text-[#5A6B64]">
+                <span><strong className="text-[#142620]">0:00</strong> Scanner</span>
+                <span><strong className="text-[#142620]">0:10</strong> Cash / GCash / Maya</span>
+                <span><strong className="text-[#142620]">0:20</strong> Utang</span>
+                <span><strong className="text-[#142620]">0:30</strong> E-Load &amp; Gastos</span>
+                <span><strong className="text-[#142620]">0:40</strong> Shift &amp; Expiry</span>
+                <span><strong className="text-[#142620]">0:50</strong> Offline &amp; CSV</span>
               </div>
             </div>
           </div>
