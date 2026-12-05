@@ -1,0 +1,1104 @@
+import { Hono } from 'hono';
+import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
+
+type Bindings = {
+  DB: D1Database;
+  ASSETS: Fetcher;
+};
+
+type AuthUser = {
+  id: number;
+  email: string;
+  store_name: string;
+};
+
+type Variables = {
+  user: AuthUser;
+};
+
+const SESSION_COOKIE = 'tindahan_session';
+
+function toHex(bytes: Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function fromHex(hex: string): Uint8Array {
+  const arr = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < arr.length; i++) {
+    arr[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return arr;
+}
+
+async function hashPassword(password: string): Promise<string> {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' },
+    key,
+    256
+  );
+  return `${toHex(salt)}:${toHex(new Uint8Array(bits))}`;
+}
+
+async function verifyPassword(password: string, stored: string): Promise<boolean> {
+  const [saltHex, hashHex] = stored.split(':');
+  if (!saltHex || !hashHex) return false;
+  const salt = fromHex(saltHex);
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' },
+    key,
+    256
+  );
+  const derivedHex = toHex(new Uint8Array(bits));
+  if (derivedHex.length !== hashHex.length) return false;
+  let diff = 0;
+  for (let i = 0; i < derivedHex.length; i++) {
+    diff |= derivedHex.charCodeAt(i) ^ hashHex.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function generateToken(): string {
+  return toHex(crypto.getRandomValues(new Uint8Array(32)));
+}
+
+const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
+
+app.get('/api/health', (c) => {
+  return c.json({ ok: true, runtime: 'cloudflare-workers', timestamp: new Date().toISOString() });
+});
+
+// Auth endpoints
+app.post('/api/auth/register', async (c) => {
+  try {
+    const body = await c.req.json();
+    const email = String(body.email || '').trim().toLowerCase();
+    const password = String(body.password || '');
+    const storeName = String(body.store_name || '').trim();
+
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return c.json({ error: 'Please enter a valid email address' }, 400);
+    }
+    if (password.length < 6) {
+      return c.json({ error: 'Password must be at least 6 characters' }, 400);
+    }
+    if (!storeName) {
+      return c.json({ error: 'Store name is required' }, 400);
+    }
+
+    const existing = await c.env.DB.prepare('SELECT id FROM users WHERE email = ?')
+      .bind(email)
+      .first();
+    if (existing) {
+      return c.json({ error: 'An account with this email already exists' }, 409);
+    }
+
+    const passwordHash = await hashPassword(password);
+    const res = await c.env.DB.prepare(
+      'INSERT INTO users (email, store_name, password_hash) VALUES (?, ?, ?)'
+    )
+      .bind(email, storeName, passwordHash)
+      .run();
+
+    const userId = res.meta.last_row_id;
+    const token = generateToken();
+    await c.env.DB.prepare(
+      "INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, datetime('now', '+8 hours', '+30 days'))"
+    )
+      .bind(token, userId)
+      .run();
+
+    const isHttps = new URL(c.req.url).protocol === 'https:';
+    setCookie(c, SESSION_COOKIE, token, {
+      httpOnly: true,
+      sameSite: 'Lax',
+      secure: isHttps,
+      path: '/',
+      maxAge: 60 * 60 * 24 * 30,
+    });
+
+    return c.json({ user: { id: userId, email, store_name: storeName }, token }, 201);
+  } catch (err: unknown) {
+    return c.json({ error: err instanceof Error ? err.message : 'Registration failed' }, 500);
+  }
+});
+
+app.post('/api/auth/login', async (c) => {
+  try {
+    const body = await c.req.json();
+    const email = String(body.email || '').trim().toLowerCase();
+    const password = String(body.password || '');
+
+    if (!email || !password) {
+      return c.json({ error: 'Email and password are required' }, 400);
+    }
+
+    const user = await c.env.DB.prepare(
+      'SELECT id, email, store_name, password_hash FROM users WHERE email = ?'
+    )
+      .bind(email)
+      .first<{ id: number; email: string; store_name: string; password_hash: string }>();
+
+    if (!user || !(await verifyPassword(password, user.password_hash))) {
+      return c.json({ error: 'Invalid email or password' }, 401);
+    }
+
+    const token = generateToken();
+    await c.env.DB.prepare(
+      "INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, datetime('now', '+8 hours', '+30 days'))"
+    )
+      .bind(token, user.id)
+      .run();
+
+    const isHttps = new URL(c.req.url).protocol === 'https:';
+    setCookie(c, SESSION_COOKIE, token, {
+      httpOnly: true,
+      sameSite: 'Lax',
+      secure: isHttps,
+      path: '/',
+      maxAge: 60 * 60 * 24 * 30,
+    });
+
+    return c.json({
+      user: { id: user.id, email: user.email, store_name: user.store_name },
+      token,
+    });
+  } catch (err: unknown) {
+    return c.json({ error: err instanceof Error ? err.message : 'Sign in failed' }, 500);
+  }
+});
+
+app.post('/api/auth/logout', async (c) => {
+  const cookieToken = getCookie(c, SESSION_COOKIE);
+  const authHeader = c.req.header('Authorization');
+  const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : null;
+  const token = cookieToken || bearerToken;
+
+  if (token) {
+    await c.env.DB.prepare('DELETE FROM sessions WHERE token = ?').bind(token).run();
+  }
+  deleteCookie(c, SESSION_COOKIE, { path: '/' });
+  return c.json({ ok: true });
+});
+
+app.get('/api/auth/me', async (c) => {
+  const cookieToken = getCookie(c, SESSION_COOKIE);
+  const authHeader = c.req.header('Authorization');
+  const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : null;
+  const token = cookieToken || bearerToken;
+
+  if (!token) return c.json({ error: 'Not authenticated' }, 401);
+
+  const row = await c.env.DB.prepare(
+    `SELECT u.id, u.email, u.store_name
+     FROM sessions s
+     JOIN users u ON u.id = s.user_id
+     WHERE s.token = ? AND s.expires_at > datetime('now', '+8 hours')`
+  )
+    .bind(token)
+    .first<AuthUser>();
+
+  if (!row) return c.json({ error: 'Session expired' }, 401);
+  return c.json({ user: row });
+});
+
+// Auth middleware for all store API routes
+app.use('/api/dashboard', authMiddleware);
+app.use('/api/products/*', authMiddleware);
+app.use('/api/products', authMiddleware);
+app.use('/api/sales/*', authMiddleware);
+app.use('/api/sales', authMiddleware);
+app.use('/api/utang/*', authMiddleware);
+app.use('/api/utang', authMiddleware);
+
+async function authMiddleware(
+  c: {
+    req: { header: (name: string) => string | undefined };
+    env: Bindings;
+    set: (key: 'user', val: AuthUser) => void;
+    json: (data: unknown, status?: number) => Response;
+  },
+  next: () => Promise<void>
+) {
+  // @ts-expect-error Hono context typing
+  const cookieToken = getCookie(c, SESSION_COOKIE);
+  const authHeader = c.req.header('Authorization');
+  const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : null;
+  const token = cookieToken || bearerToken;
+
+  if (!token) {
+    return c.json({ error: 'Authentication required' }, 401);
+  }
+
+  const user = await c.env.DB.prepare(
+    `SELECT u.id, u.email, u.store_name
+     FROM sessions s
+     JOIN users u ON u.id = s.user_id
+     WHERE s.token = ? AND s.expires_at > datetime('now', '+8 hours')`
+  )
+    .bind(token)
+    .first<AuthUser>();
+
+  if (!user) {
+    return c.json({ error: 'Session expired. Please sign in again.' }, 401);
+  }
+
+  c.set('user', user);
+  await next();
+}
+
+// Dashboard summary with Month & Year filtering
+app.get('/api/dashboard', async (c) => {
+  const db = c.env.DB;
+  const user = c.get('user');
+  const nowPht = new Date(Date.now() + 8 * 3600 * 1000);
+  const currentYear = String(nowPht.getUTCFullYear());
+  const yearParam = c.req.query('year') || currentYear;
+  const monthParam = c.req.query('month') || 'all';
+
+  const conditions: string[] = ['s.user_id = ?', "s.status = 'completed'"];
+  const params: unknown[] = [user.id];
+
+  if (yearParam !== 'all') {
+    conditions.push("strftime('%Y', s.created_at) = ?");
+    params.push(yearParam.padStart(4, '0'));
+  }
+  if (monthParam !== 'all') {
+    conditions.push("strftime('%m', s.created_at) = ?");
+    params.push(monthParam.padStart(2, '0'));
+  }
+
+  const whereClause = `WHERE ${conditions.join(' AND ')}`;
+
+  const periodStats = (await db
+    .prepare(
+      `SELECT
+        COALESCE(SUM(s.total_amount), 0) AS revenue,
+        COALESCE(SUM(s.total_amount - s.total_cost), 0) AS profit,
+        COALESCE(SUM(s.total_cost), 0) AS cost,
+        COUNT(*) AS transaction_count,
+        COALESCE(SUM(CASE WHEN s.payment_type = 'cash' THEN s.total_amount ELSE 0 END), 0) AS cash_total,
+        COALESCE(SUM(CASE WHEN s.payment_type = 'utang' THEN s.total_amount ELSE 0 END), 0) AS utang_total,
+        COALESCE(SUM(CASE WHEN s.payment_type = 'cash' THEN 1 ELSE 0 END), 0) AS cash_count,
+        COALESCE(SUM(CASE WHEN s.payment_type = 'utang' THEN 1 ELSE 0 END), 0) AS utang_count
+      FROM sales s ${whereClause}`
+    )
+    .bind(...params)
+    .first<Record<string, number>>()) || {
+    revenue: 0,
+    profit: 0,
+    cost: 0,
+    transaction_count: 0,
+    cash_total: 0,
+    utang_total: 0,
+    cash_count: 0,
+    utang_count: 0,
+  };
+
+  const itemsSoldRow = (await db
+    .prepare(
+      `SELECT COALESCE(SUM(si.qty), 0) AS items_sold
+       FROM sale_items si
+       JOIN sales s ON s.id = si.sale_id
+       ${whereClause}`
+    )
+    .bind(...params)
+    .first<{ items_sold: number }>()) || { items_sold: 0 };
+
+  const todayStats = (await db
+    .prepare(
+      `SELECT
+        COALESCE(SUM(total_amount), 0) AS today_sales,
+        COALESCE(SUM(total_amount - total_cost), 0) AS today_profit,
+        COUNT(*) AS today_transactions
+       FROM sales
+       WHERE user_id = ? AND status = 'completed' AND date(created_at) = date('now', '+8 hours')`
+    )
+    .bind(user.id)
+    .first<Record<string, number>>()) || {
+    today_sales: 0,
+    today_profit: 0,
+    today_transactions: 0,
+  };
+
+  let chartMode: 'daily' | 'monthly' | 'yearly' = 'monthly';
+  let chartData: unknown[] = [];
+  if (yearParam !== 'all' && monthParam !== 'all') {
+    chartMode = 'daily';
+    const res = await db
+      .prepare(
+        `SELECT
+          CAST(strftime('%d', s.created_at) AS INTEGER) AS label_num,
+          strftime('%d', s.created_at) AS label,
+          COALESCE(SUM(s.total_amount), 0) AS revenue,
+          COALESCE(SUM(s.total_amount - s.total_cost), 0) AS profit,
+          COUNT(*) AS count
+         FROM sales s ${whereClause}
+         GROUP BY label_num ORDER BY label_num ASC`
+      )
+      .bind(...params)
+      .all();
+    chartData = res.results;
+  } else if (yearParam !== 'all') {
+    chartMode = 'monthly';
+    const res = await db
+      .prepare(
+        `SELECT
+          CAST(strftime('%m', s.created_at) AS INTEGER) AS label_num,
+          strftime('%m', s.created_at) AS label,
+          COALESCE(SUM(s.total_amount), 0) AS revenue,
+          COALESCE(SUM(s.total_amount - s.total_cost), 0) AS profit,
+          COUNT(*) AS count
+         FROM sales s ${whereClause}
+         GROUP BY label_num ORDER BY label_num ASC`
+      )
+      .bind(...params)
+      .all();
+    chartData = res.results;
+  } else {
+    chartMode = 'yearly';
+    const res = await db
+      .prepare(
+        `SELECT
+          CAST(strftime('%Y', s.created_at) AS INTEGER) AS label_num,
+          strftime('%Y', s.created_at) AS label,
+          COALESCE(SUM(s.total_amount), 0) AS revenue,
+          COALESCE(SUM(s.total_amount - s.total_cost), 0) AS profit,
+          COUNT(*) AS count
+         FROM sales s
+         WHERE s.user_id = ? AND s.status = 'completed'
+         GROUP BY label_num ORDER BY label_num ASC`
+      )
+      .bind(user.id)
+      .all();
+    chartData = res.results;
+  }
+
+  const topProductsRes = await db
+    .prepare(
+      `SELECT
+        si.product_id,
+        si.product_name,
+        SUM(si.qty) AS units_sold,
+        SUM(si.subtotal) AS revenue,
+        SUM(si.subtotal - (si.unit_cost * si.qty)) AS profit
+       FROM sale_items si
+       JOIN sales s ON s.id = si.sale_id
+       ${whereClause}
+       GROUP BY si.product_id, si.product_name
+       ORDER BY revenue DESC, units_sold DESC
+       LIMIT 6`
+    )
+    .bind(...params)
+    .all();
+
+  const categoryRes = await db
+    .prepare(
+      `SELECT
+        COALESCE(p.category, 'Tingi/Misc') AS category,
+        SUM(si.qty) AS units_sold,
+        SUM(si.subtotal) AS revenue
+       FROM sale_items si
+       JOIN sales s ON s.id = si.sale_id
+       LEFT JOIN products p ON p.id = si.product_id
+       ${whereClause}
+       GROUP BY COALESCE(p.category, 'Tingi/Misc')
+       ORDER BY revenue DESC`
+    )
+    .bind(...params)
+    .all();
+
+  const yearsRes = await db
+    .prepare("SELECT DISTINCT strftime('%Y', created_at) AS y FROM sales WHERE user_id = ? ORDER BY y DESC")
+    .bind(user.id)
+    .all<{ y: string }>();
+  const availableYears = Array.from(
+    new Set([currentYear, ...yearsRes.results.map((r) => r.y).filter(Boolean)])
+  ).sort((a, b) => Number(b) - Number(a));
+
+  const utangSummary = (await db
+    .prepare(
+      `SELECT
+        COALESCE(SUM(total_owed - paid_amount), 0) AS total_unpaid_utang,
+        COUNT(*) AS active_utang_count
+       FROM utang_records WHERE user_id = ? AND status != 'paid'`
+    )
+    .bind(user.id)
+    .first<Record<string, number>>()) || { total_unpaid_utang: 0, active_utang_count: 0 };
+
+  const inventoryStats = (await db
+    .prepare(
+      `SELECT
+        COUNT(*) AS total_products,
+        COALESCE(SUM(stock_qty), 0) AS total_units,
+        COALESCE(SUM(stock_qty * cost_price), 0) AS total_cost_value,
+        COALESCE(SUM(stock_qty * selling_price), 0) AS total_retail_value,
+        COALESCE(SUM(CASE WHEN stock_qty <= 0 THEN 1 ELSE 0 END), 0) AS out_of_stock_count,
+        COALESCE(SUM(CASE WHEN stock_qty > 0 AND stock_qty <= low_stock_threshold THEN 1 ELSE 0 END), 0) AS low_stock_count
+       FROM products WHERE user_id = ?`
+    )
+    .bind(user.id)
+    .first<Record<string, number>>()) || {
+    total_products: 0,
+    total_units: 0,
+    total_cost_value: 0,
+    total_retail_value: 0,
+    out_of_stock_count: 0,
+    low_stock_count: 0,
+  };
+
+  const lowStockRes = await db
+    .prepare(
+      `SELECT * FROM products
+       WHERE user_id = ? AND stock_qty <= low_stock_threshold
+       ORDER BY stock_qty ASC, name ASC LIMIT 15`
+    )
+    .bind(user.id)
+    .all();
+
+  const recentSalesRes = await db
+    .prepare(
+      `SELECT s.*,
+        (SELECT COUNT(*) FROM sale_items si WHERE si.sale_id = s.id) AS item_count
+       FROM sales s ${whereClause}
+       ORDER BY s.id DESC LIMIT 8`
+    )
+    .bind(...params)
+    .all();
+
+  const marginPct =
+    periodStats.revenue > 0
+      ? Number(((periodStats.profit / periodStats.revenue) * 100).toFixed(1))
+      : 0;
+
+  return c.json({
+    filter: { year: yearParam, month: monthParam },
+    availableYears,
+    period: {
+      ...periodStats,
+      items_sold: itemsSoldRow.items_sold,
+      margin_pct: marginPct,
+    },
+    today: todayStats,
+    chartMode,
+    chartData,
+    topProducts: topProductsRes.results,
+    categoryBreakdown: categoryRes.results,
+    ...utangSummary,
+    ...inventoryStats,
+    lowStockItems: lowStockRes.results,
+    recentSales: recentSalesRes.results,
+  });
+});
+
+// Products
+app.get('/api/products', async (c) => {
+  const user = c.get('user');
+  const search = c.req.query('search') || '';
+  const category = c.req.query('category') || '';
+  const lowStock = c.req.query('lowStock') || '';
+
+  const conditions: string[] = ['user_id = ?'];
+  const params: unknown[] = [user.id];
+
+  if (search) {
+    conditions.push('(name LIKE ? OR barcode LIKE ?)');
+    params.push(`%${search}%`, `%${search}%`);
+  }
+  if (category && category !== 'All') {
+    conditions.push('category = ?');
+    params.push(category);
+  }
+  if (lowStock === 'true') {
+    conditions.push('stock_qty <= low_stock_threshold');
+  }
+
+  const whereClause = `WHERE ${conditions.join(' AND ')}`;
+  const res = await c.env.DB.prepare(`SELECT * FROM products ${whereClause} ORDER BY name ASC`)
+    .bind(...params)
+    .all();
+  return c.json(res.results);
+});
+
+app.get('/api/products/barcode/:code', async (c) => {
+  const user = c.get('user');
+  const code = c.req.param('code').trim();
+  const product = await c.env.DB.prepare('SELECT * FROM products WHERE user_id = ? AND barcode = ?')
+    .bind(user.id, code)
+    .first();
+  if (!product) {
+    return c.json({ error: 'Product not found for this barcode/QR code' }, 404);
+  }
+  return c.json(product);
+});
+
+app.post('/api/products', async (c) => {
+  try {
+    const user = c.get('user');
+    const body = await c.req.json();
+    const {
+      name,
+      barcode,
+      category = 'Tingi/Misc',
+      unit = 'pcs',
+      cost_price = 0,
+      selling_price = 0,
+      stock_qty = 0,
+      low_stock_threshold = 5,
+    } = body;
+
+    if (!name || !String(name).trim()) {
+      return c.json({ error: 'Product name is required' }, 400);
+    }
+    const cleanBarcode = barcode && String(barcode).trim() ? String(barcode).trim() : null;
+    const qty = Math.max(0, Math.floor(Number(stock_qty) || 0));
+
+    const res = await c.env.DB.prepare(
+      `INSERT INTO products (user_id, name, barcode, category, unit, cost_price, selling_price, stock_qty, low_stock_threshold)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(
+        user.id,
+        String(name).trim(),
+        cleanBarcode,
+        String(category),
+        String(unit),
+        Number(cost_price) || 0,
+        Number(selling_price) || 0,
+        qty,
+        Math.max(0, Math.floor(Number(low_stock_threshold) || 5))
+      )
+      .run();
+
+    const createdId = res.meta.last_row_id;
+    if (qty > 0) {
+      await c.env.DB.prepare(
+        "INSERT INTO stock_movements (user_id, product_id, type, qty_change, note) VALUES (?, ?, 'in', ?, 'Initial stock')"
+      )
+        .bind(user.id, createdId, qty)
+        .run();
+    }
+
+    const created = await c.env.DB.prepare('SELECT * FROM products WHERE id = ? AND user_id = ?')
+      .bind(createdId, user.id)
+      .first();
+    return c.json(created, 201);
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes('UNIQUE')) {
+      return c.json({ error: 'A product with this barcode/QR code already exists in your store' }, 409);
+    }
+    return c.json({ error: msg }, 500);
+  }
+});
+
+app.put('/api/products/:id', async (c) => {
+  try {
+    const user = c.get('user');
+    const id = Number(c.req.param('id'));
+    const existing = await c.env.DB.prepare('SELECT * FROM products WHERE id = ? AND user_id = ?')
+      .bind(id, user.id)
+      .first<Record<string, unknown>>();
+    if (!existing) return c.json({ error: 'Product not found' }, 404);
+
+    const body = await c.req.json();
+    const name = body.name ?? existing.name;
+    const barcode = body.barcode !== undefined ? body.barcode : existing.barcode;
+    const category = body.category ?? existing.category;
+    const unit = body.unit ?? existing.unit;
+    const cost_price = body.cost_price ?? existing.cost_price;
+    const selling_price = body.selling_price ?? existing.selling_price;
+    const stock_qty = body.stock_qty ?? existing.stock_qty;
+    const low_stock_threshold = body.low_stock_threshold ?? existing.low_stock_threshold;
+
+    if (!String(name).trim()) return c.json({ error: 'Product name is required' }, 400);
+    const cleanBarcode = barcode && String(barcode).trim() ? String(barcode).trim() : null;
+    const newStock = Math.max(0, Math.floor(Number(stock_qty)));
+
+    await c.env.DB.prepare(
+      `UPDATE products
+       SET name = ?, barcode = ?, category = ?, unit = ?, cost_price = ?, selling_price = ?,
+           stock_qty = ?, low_stock_threshold = ?, updated_at = datetime('now', '+8 hours')
+       WHERE id = ? AND user_id = ?`
+    )
+      .bind(
+        String(name).trim(),
+        cleanBarcode,
+        String(category),
+        String(unit),
+        Number(cost_price) || 0,
+        Number(selling_price) || 0,
+        newStock,
+        Math.max(0, Math.floor(Number(low_stock_threshold) || 0)),
+        id,
+        user.id
+      )
+      .run();
+
+    const oldStock = Number(existing.stock_qty) || 0;
+    if (newStock !== oldStock) {
+      await c.env.DB.prepare(
+        "INSERT INTO stock_movements (user_id, product_id, type, qty_change, note) VALUES (?, ?, 'adjustment', ?, 'Edited product stock')"
+      )
+        .bind(user.id, id, newStock - oldStock)
+        .run();
+    }
+
+    const updated = await c.env.DB.prepare('SELECT * FROM products WHERE id = ? AND user_id = ?')
+      .bind(id, user.id)
+      .first();
+    return c.json(updated);
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes('UNIQUE')) {
+      return c.json({ error: 'A product with this barcode/QR code already exists in your store' }, 409);
+    }
+    return c.json({ error: msg }, 500);
+  }
+});
+
+app.delete('/api/products/:id', async (c) => {
+  const user = c.get('user');
+  const id = Number(c.req.param('id'));
+  const res = await c.env.DB.prepare('DELETE FROM products WHERE id = ? AND user_id = ?')
+    .bind(id, user.id)
+    .run();
+  if (res.meta.changes === 0) return c.json({ error: 'Product not found' }, 404);
+  return c.json({ ok: true });
+});
+
+app.post('/api/products/:id/stock', async (c) => {
+  const user = c.get('user');
+  const id = Number(c.req.param('id'));
+  const { type = 'in', qty, note = '' } = await c.req.json();
+  const parsedQty = Math.floor(Number(qty));
+  if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
+    return c.json({ error: 'Quantity must be a positive integer' }, 400);
+  }
+
+  const existing = await c.env.DB.prepare('SELECT * FROM products WHERE id = ? AND user_id = ?')
+    .bind(id, user.id)
+    .first<{ stock_qty: number }>();
+  if (!existing) return c.json({ error: 'Product not found' }, 404);
+
+  let delta = parsedQty;
+  let newStock = existing.stock_qty + parsedQty;
+  if (type === 'out') {
+    delta = -parsedQty;
+    newStock = Math.max(0, existing.stock_qty - parsedQty);
+  } else if (type === 'adjustment') {
+    delta = parsedQty - existing.stock_qty;
+    newStock = parsedQty;
+  }
+
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      "UPDATE products SET stock_qty = ?, updated_at = datetime('now', '+8 hours') WHERE id = ? AND user_id = ?"
+    ).bind(newStock, id, user.id),
+    c.env.DB.prepare(
+      'INSERT INTO stock_movements (user_id, product_id, type, qty_change, note) VALUES (?, ?, ?, ?, ?)'
+    ).bind(user.id, id, type, delta, note || (type === 'in' ? 'Restock' : 'Stock adjustment')),
+  ]);
+
+  const updated = await c.env.DB.prepare('SELECT * FROM products WHERE id = ? AND user_id = ?')
+    .bind(id, user.id)
+    .first();
+  return c.json(updated);
+});
+
+// Sales
+app.get('/api/sales', async (c) => {
+  const user = c.get('user');
+  const paymentType = c.req.query('paymentType') || '';
+  const status = c.req.query('status') || '';
+  const year = c.req.query('year') || '';
+  const month = c.req.query('month') || '';
+  const limit = Math.min(200, Number(c.req.query('limit')) || 50);
+
+  const conditions: string[] = ['s.user_id = ?'];
+  const params: unknown[] = [user.id];
+
+  if (paymentType && paymentType !== 'all') {
+    conditions.push('s.payment_type = ?');
+    params.push(paymentType);
+  }
+  if (status && status !== 'all') {
+    conditions.push('s.status = ?');
+    params.push(status);
+  }
+  if (year && year !== 'all') {
+    conditions.push("strftime('%Y', s.created_at) = ?");
+    params.push(String(year).padStart(4, '0'));
+  }
+  if (month && month !== 'all') {
+    conditions.push("strftime('%m', s.created_at) = ?");
+    params.push(String(month).padStart(2, '0'));
+  }
+
+  const whereClause = `WHERE ${conditions.join(' AND ')}`;
+  const salesRes = await c.env.DB.prepare(
+    `SELECT s.*,
+      (SELECT COUNT(*) FROM sale_items si WHERE si.sale_id = s.id) AS item_count
+     FROM sales s ${whereClause}
+     ORDER BY s.id DESC LIMIT ?`
+  )
+    .bind(...params, limit)
+    .all<{ id: number }>();
+
+  const enriched = await Promise.all(
+    salesRes.results.map(async (s) => {
+      const itemsRes = await c.env.DB.prepare('SELECT * FROM sale_items WHERE sale_id = ?')
+        .bind(s.id)
+        .all();
+      return { ...s, items: itemsRes.results };
+    })
+  );
+
+  return c.json(enriched);
+});
+
+app.post('/api/sales', async (c) => {
+  try {
+    const user = c.get('user');
+    const {
+      items = [],
+      payment_type = 'cash',
+      cash_received = 0,
+      customer_name = '',
+      customer_phone = '',
+      notes = '',
+    } = await c.req.json();
+
+    if (!Array.isArray(items) || items.length === 0) {
+      return c.json({ error: 'Cart cannot be empty' }, 400);
+    }
+    if (!['cash', 'utang'].includes(payment_type)) {
+      return c.json({ error: 'Invalid payment type' }, 400);
+    }
+    if (payment_type === 'utang' && !String(customer_name).trim()) {
+      return c.json({ error: 'Customer name is required for Utang' }, 400);
+    }
+
+    let totalAmount = 0;
+    let totalCost = 0;
+    const preparedItems: {
+      product_id: number;
+      product_name: string;
+      qty: number;
+      unit_price: number;
+      unit_cost: number;
+      subtotal: number;
+    }[] = [];
+
+    for (const item of items) {
+      const qty = Math.floor(Number(item.qty));
+      if (!Number.isFinite(qty) || qty <= 0) {
+        return c.json({ error: 'Item quantity must be at least 1' }, 400);
+      }
+      const product = await c.env.DB.prepare('SELECT * FROM products WHERE id = ? AND user_id = ?')
+        .bind(Number(item.product_id), user.id)
+        .first<{ id: number; name: string; selling_price: number; cost_price: number; stock_qty: number }>();
+      if (!product) {
+        return c.json({ error: `Product #${item.product_id} not found` }, 400);
+      }
+      if (product.stock_qty < qty) {
+        return c.json(
+          { error: `Insufficient stock for ${product.name} (available: ${product.stock_qty})` },
+          400
+        );
+      }
+
+      const subtotal = Number((product.selling_price * qty).toFixed(2));
+      const itemCost = Number((product.cost_price * qty).toFixed(2));
+      totalAmount += subtotal;
+      totalCost += itemCost;
+      preparedItems.push({
+        product_id: product.id,
+        product_name: product.name,
+        qty,
+        unit_price: product.selling_price,
+        unit_cost: product.cost_price,
+        subtotal,
+      });
+    }
+
+    totalAmount = Number(totalAmount.toFixed(2));
+    totalCost = Number(totalCost.toFixed(2));
+
+    let cashReceivedNum = Number(cash_received) || 0;
+    let changeAmount = 0;
+    if (payment_type === 'cash') {
+      if (cashReceivedNum < totalAmount) {
+        return c.json(
+          {
+            error: `Cash received (₱${cashReceivedNum.toFixed(2)}) is less than total (₱${totalAmount.toFixed(2)})`,
+          },
+          400
+        );
+      }
+      changeAmount = Number((cashReceivedNum - totalAmount).toFixed(2));
+    } else {
+      cashReceivedNum = 0;
+    }
+
+    const saleRes = await c.env.DB.prepare(
+      `INSERT INTO sales (user_id, total_amount, total_cost, payment_type, cash_received, change_amount, customer_name)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(
+        user.id,
+        totalAmount,
+        totalCost,
+        payment_type,
+        cashReceivedNum,
+        changeAmount,
+        customer_name ? String(customer_name).trim() : null
+      )
+      .run();
+
+    const saleId = saleRes.meta.last_row_id;
+
+    const batchStmts: D1PreparedStatement[] = [];
+    for (const pi of preparedItems) {
+      batchStmts.push(
+        c.env.DB.prepare(
+          `INSERT INTO sale_items (sale_id, product_id, product_name, qty, unit_price, unit_cost, subtotal)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        ).bind(saleId, pi.product_id, pi.product_name, pi.qty, pi.unit_price, pi.unit_cost, pi.subtotal),
+        c.env.DB.prepare(
+          "UPDATE products SET stock_qty = stock_qty - ?, updated_at = datetime('now', '+8 hours') WHERE id = ? AND user_id = ?"
+        ).bind(pi.qty, pi.product_id, user.id),
+        c.env.DB.prepare(
+          "INSERT INTO stock_movements (user_id, product_id, type, qty_change, note) VALUES (?, ?, 'sale', ?, ?)"
+        ).bind(user.id, pi.product_id, -pi.qty, `Sale #${saleId}`)
+      );
+    }
+
+    if (payment_type === 'utang') {
+      batchStmts.push(
+        c.env.DB.prepare(
+          `INSERT INTO utang_records (user_id, customer_name, phone, total_owed, paid_amount, status, sale_id, notes)
+           VALUES (?, ?, ?, ?, 0, 'unpaid', ?, ?)`
+        ).bind(
+          user.id,
+          String(customer_name).trim(),
+          customer_phone ? String(customer_phone).trim() : null,
+          totalAmount,
+          saleId,
+          notes ? String(notes).trim() : preparedItems.map((i) => `${i.qty}x ${i.product_name}`).join(', ')
+        )
+      );
+    }
+
+    await c.env.DB.batch(batchStmts);
+
+    const sale = await c.env.DB.prepare('SELECT * FROM sales WHERE id = ? AND user_id = ?')
+      .bind(saleId, user.id)
+      .first();
+    const saleItems = await c.env.DB.prepare('SELECT * FROM sale_items WHERE sale_id = ?')
+      .bind(saleId)
+      .all();
+    return c.json({ ...sale, items: saleItems.results }, 201);
+  } catch (err: unknown) {
+    return c.json({ error: err instanceof Error ? err.message : 'Checkout failed' }, 500);
+  }
+});
+
+app.post('/api/sales/:id/cancel', async (c) => {
+  const user = c.get('user');
+  const id = Number(c.req.param('id'));
+  const body = await c.req.json().catch(() => ({}));
+  const reason = body?.reason ? String(body.reason).trim() : 'Cancelled by user';
+
+  const sale = await c.env.DB.prepare('SELECT * FROM sales WHERE id = ? AND user_id = ?')
+    .bind(id, user.id)
+    .first<{ status: string; payment_type: string }>();
+  if (!sale) return c.json({ error: 'Transaction not found' }, 404);
+  if (sale.status === 'cancelled') return c.json({ error: 'Transaction is already cancelled' }, 400);
+
+  const itemsRes = await c.env.DB.prepare('SELECT * FROM sale_items WHERE sale_id = ?')
+    .bind(id)
+    .all<{ product_id: number | null; qty: number }>();
+
+  const stmts: D1PreparedStatement[] = [];
+  for (const item of itemsRes.results) {
+    if (item.product_id) {
+      stmts.push(
+        c.env.DB.prepare(
+          "UPDATE products SET stock_qty = stock_qty + ?, updated_at = datetime('now', '+8 hours') WHERE id = ? AND user_id = ?"
+        ).bind(item.qty, item.product_id, user.id),
+        c.env.DB.prepare(
+          "INSERT INTO stock_movements (user_id, product_id, type, qty_change, note) VALUES (?, ?, 'in', ?, ?)"
+        ).bind(user.id, item.product_id, item.qty, `Cancelled Sale #${id}: ${reason}`)
+      );
+    }
+  }
+
+  if (sale.payment_type === 'utang') {
+    stmts.push(
+      c.env.DB.prepare('DELETE FROM utang_records WHERE sale_id = ? AND user_id = ?').bind(id, user.id)
+    );
+  }
+
+  stmts.push(
+    c.env.DB.prepare(
+      "UPDATE sales SET status = 'cancelled', cancel_reason = ?, cancelled_at = datetime('now', '+8 hours') WHERE id = ? AND user_id = ?"
+    ).bind(reason, id, user.id)
+  );
+
+  await c.env.DB.batch(stmts);
+
+  const updated = await c.env.DB.prepare('SELECT * FROM sales WHERE id = ? AND user_id = ?')
+    .bind(id, user.id)
+    .first();
+  return c.json({ ...updated, items: itemsRes.results });
+});
+
+// Utang
+app.get('/api/utang', async (c) => {
+  const user = c.get('user');
+  const status = c.req.query('status') || '';
+  const search = c.req.query('search') || '';
+  const conditions: string[] = ['user_id = ?'];
+  const params: unknown[] = [user.id];
+
+  if (status && status !== 'all') {
+    conditions.push('status = ?');
+    params.push(status);
+  }
+  if (search) {
+    conditions.push('(customer_name LIKE ? OR notes LIKE ?)');
+    params.push(`%${search}%`, `%${search}%`);
+  }
+
+  const whereClause = `WHERE ${conditions.join(' AND ')}`;
+  const res = await c.env.DB.prepare(
+    `SELECT * FROM utang_records ${whereClause}
+     ORDER BY CASE status WHEN 'unpaid' THEN 0 WHEN 'partial' THEN 1 ELSE 2 END, id DESC`
+  )
+    .bind(...params)
+    .all<{ id: number; total_owed: number; paid_amount: number }>();
+
+  const enriched = await Promise.all(
+    res.results.map(async (r) => {
+      const payments = await c.env.DB.prepare(
+        'SELECT * FROM utang_payments WHERE utang_id = ? ORDER BY id DESC'
+      )
+        .bind(r.id)
+        .all();
+      return {
+        ...r,
+        balance: Number((r.total_owed - r.paid_amount).toFixed(2)),
+        payments: payments.results,
+      };
+    })
+  );
+
+  return c.json(enriched);
+});
+
+app.post('/api/utang', async (c) => {
+  const user = c.get('user');
+  const { customer_name, phone = '', total_owed, notes = '' } = await c.req.json();
+  const amount = Number(total_owed);
+
+  if (!customer_name || !String(customer_name).trim()) {
+    return c.json({ error: 'Customer name is required' }, 400);
+  }
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return c.json({ error: 'Amount owed must be greater than 0' }, 400);
+  }
+
+  const res = await c.env.DB.prepare(
+    `INSERT INTO utang_records (user_id, customer_name, phone, total_owed, paid_amount, status, notes)
+     VALUES (?, ?, ?, ?, 0, 'unpaid', ?)`
+  )
+    .bind(
+      user.id,
+      String(customer_name).trim(),
+      phone ? String(phone).trim() : null,
+      Number(amount.toFixed(2)),
+      notes ? String(notes).trim() : null
+    )
+    .run();
+
+  const created = await c.env.DB.prepare('SELECT * FROM utang_records WHERE id = ? AND user_id = ?')
+    .bind(res.meta.last_row_id, user.id)
+    .first<{ total_owed: number }>();
+  return c.json({ ...created, balance: created?.total_owed ?? amount, payments: [] }, 201);
+});
+
+app.post('/api/utang/:id/payments', async (c) => {
+  const user = c.get('user');
+  const id = Number(c.req.param('id'));
+  const { amount: rawAmount } = await c.req.json();
+  const amount = Number(rawAmount);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return c.json({ error: 'Payment amount must be greater than 0' }, 400);
+  }
+
+  const record = await c.env.DB.prepare('SELECT * FROM utang_records WHERE id = ? AND user_id = ?')
+    .bind(id, user.id)
+    .first<{ total_owed: number; paid_amount: number }>();
+  if (!record) return c.json({ error: 'Utang record not found' }, 404);
+
+  const remaining = Number((record.total_owed - record.paid_amount).toFixed(2));
+  if (remaining <= 0) return c.json({ error: 'This utang is already fully paid' }, 400);
+
+  const applied = Math.min(amount, remaining);
+  const newPaid = Number((record.paid_amount + applied).toFixed(2));
+  const newStatus = newPaid >= record.total_owed ? 'paid' : 'partial';
+
+  await c.env.DB.batch([
+    c.env.DB.prepare('INSERT INTO utang_payments (utang_id, amount) VALUES (?, ?)').bind(id, applied),
+    c.env.DB.prepare(
+      "UPDATE utang_records SET paid_amount = ?, status = ?, updated_at = datetime('now', '+8 hours') WHERE id = ? AND user_id = ?"
+    ).bind(newPaid, newStatus, id, user.id),
+  ]);
+
+  const updated = await c.env.DB.prepare('SELECT * FROM utang_records WHERE id = ? AND user_id = ?')
+    .bind(id, user.id)
+    .first<{ total_owed: number; paid_amount: number }>();
+  const payments = await c.env.DB.prepare(
+    'SELECT * FROM utang_payments WHERE utang_id = ? ORDER BY id DESC'
+  )
+    .bind(id)
+    .all();
+
+  return c.json({
+    ...updated,
+    balance: Number(((updated?.total_owed ?? 0) - (updated?.paid_amount ?? 0)).toFixed(2)),
+    payments: payments.results,
+  });
+});
+
+app.delete('/api/utang/:id', async (c) => {
+  const user = c.get('user');
+  const id = Number(c.req.param('id'));
+  const res = await c.env.DB.prepare('DELETE FROM utang_records WHERE id = ? AND user_id = ?')
+    .bind(id, user.id)
+    .run();
+  if (res.meta.changes === 0) return c.json({ error: 'Utang record not found' }, 404);
+  return c.json({ ok: true });
+});
+
+// Serve static SPA assets for all non-API routes
+app.all('*', (c) => c.env.ASSETS.fetch(c.req.raw));
+
+export default app;

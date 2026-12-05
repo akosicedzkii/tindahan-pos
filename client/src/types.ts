@@ -1,0 +1,167 @@
+export interface AuthUser {
+  id: number;
+  email: string;
+  store_name: string;
+}
+
+export interface Product {
+  id: number;
+  name: string;
+  barcode: string | null;
+  category: string;
+  unit: string;
+  cost_price: number;
+  selling_price: number;
+  stock_qty: number;
+  low_stock_threshold: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SaleItem {
+  id?: number;
+  sale_id?: number;
+  product_id: number;
+  product_name: string;
+  qty: number;
+  unit_price: number;
+  unit_cost: number;
+  subtotal: number;
+}
+
+export interface Sale {
+  id: number;
+  total_amount: number;
+  total_cost: number;
+  payment_type: 'cash' | 'utang';
+  cash_received: number;
+  change_amount: number;
+  customer_name: string | null;
+  status?: 'completed' | 'cancelled';
+  cancel_reason?: string | null;
+  cancelled_at?: string | null;
+  created_at: string;
+  item_count?: number;
+  items?: SaleItem[];
+}
+
+export interface UtangPayment {
+  id: number;
+  utang_id: number;
+  amount: number;
+  created_at: string;
+}
+
+export interface UtangRecord {
+  id: number;
+  customer_name: string;
+  phone: string | null;
+  total_owed: number;
+  paid_amount: number;
+  balance: number;
+  status: 'unpaid' | 'partial' | 'paid';
+  sale_id: number | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+  payments: UtangPayment[];
+}
+
+export interface ChartPoint {
+  label_num: number;
+  label: string;
+  revenue: number;
+  profit: number;
+  count: number;
+}
+
+export interface TopProductStat {
+  product_id: number | null;
+  product_name: string;
+  units_sold: number;
+  revenue: number;
+  profit: number;
+}
+
+export interface CategoryStat {
+  category: string;
+  units_sold: number;
+  revenue: number;
+}
+
+export interface DashboardData {
+  filter: { year: string; month: string };
+  availableYears: string[];
+  period: {
+    revenue: number;
+    profit: number;
+    cost: number;
+    transaction_count: number;
+    items_sold: number;
+    margin_pct: number;
+    cash_total: number;
+    utang_total: number;
+    cash_count: number;
+    utang_count: number;
+  };
+  today: {
+    today_sales: number;
+    today_profit: number;
+    today_transactions: number;
+  };
+  chartMode: 'daily' | 'monthly' | 'yearly';
+  chartData: ChartPoint[];
+  topProducts: TopProductStat[];
+  categoryBreakdown: CategoryStat[];
+  total_unpaid_utang: number;
+  active_utang_count: number;
+  total_products: number;
+  total_units: number;
+  total_cost_value: number;
+  total_retail_value: number;
+  out_of_stock_count: number;
+  low_stock_count: number;
+  lowStockItems: Product[];
+  recentSales: Sale[];
+}
+
+export interface CartItem {
+  product: Product;
+  qty: number;
+}
+
+export const CATEGORIES = [
+  'All',
+  'Beverages',
+  'Canned Goods',
+  'Instant Noodles',
+  'Coffee/Sachet',
+  'Snacks',
+  'Toiletries',
+  'Tingi/Misc',
+] as const;
+
+export const UNITS = ['pcs', 'pack', 'sachet', 'bottle', 'can', 'box'] as const;
+
+export const MONTHS = [
+  { value: 'all', label: 'All months' },
+  { value: '01', label: 'January' },
+  { value: '02', label: 'February' },
+  { value: '03', label: 'March' },
+  { value: '04', label: 'April' },
+  { value: '05', label: 'May' },
+  { value: '06', label: 'June' },
+  { value: '07', label: 'July' },
+  { value: '08', label: 'August' },
+  { value: '09', label: 'September' },
+  { value: '10', label: 'October' },
+  { value: '11', label: 'November' },
+  { value: '12', label: 'December' },
+] as const;
+
+export function formatPeso(amount: number): string {
+  return `₱${Number(amount || 0).toLocaleString('en-PH', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
