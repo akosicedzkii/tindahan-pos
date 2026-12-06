@@ -26,6 +26,7 @@ import {
   Menu,
   Download,
   Clock,
+  HelpCircle,
 } from 'lucide-react';
 import { api } from './api';
 import { getOfflineSales, syncOfflineSales } from './offlineQueue';
@@ -36,6 +37,7 @@ import { AuthView } from './components/AuthView';
 import { LandingView } from './components/LandingView';
 import { ReportIssueModal } from './components/ReportIssueModal';
 import { PlanModal } from './components/PlanModal';
+import { TutorialModal } from './components/TutorialModal';
 import { DashboardView } from './components/DashboardView';
 
 const AdminView = lazy(() =>
@@ -121,6 +123,7 @@ export function App() {
   const [restockProduct, setRestockProduct] = useState<Product | null>(null);
   const [issueModalOpen, setIssueModalOpen] = useState(false);
   const [planModalOpen, setPlanModalOpen] = useState(false);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [authScreen, setAuthScreen] = useState<'login' | 'register' | null>(null);
@@ -130,6 +133,20 @@ export function App() {
   const [offlineCount, setOfflineCount] = useState(() => getOfflineSales().length);
   const [syncingOffline, setSyncingOffline] = useState(false);
   const { canInstall, installApp } = usePwaInstall();
+
+  useEffect(() => {
+    if (!user || user.is_admin) return;
+    const mustSelectPlan = Boolean(user.needs_plan_selection) || Boolean(user.trial_expired);
+    if (mustSelectPlan) return;
+    try {
+      const seenKey = `tindahan_tutorial_seen_${user.id}`;
+      if (!localStorage.getItem(seenKey)) {
+        setTutorialOpen(true);
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [user]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -350,6 +367,18 @@ export function App() {
                           role="menuitem"
                           onClick={() => {
                             setMenuOpen(false);
+                            setTutorialOpen(true);
+                          }}
+                          className="pressable flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 text-left text-xs font-semibold text-[#142620] hover:bg-[#FAF8F4]"
+                        >
+                          <HelpCircle className="h-4 w-4 shrink-0 text-[#0D7A5F]" />
+                          <span>Store Guide / Tutorial</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMenuOpen(false);
                             setIssueModalOpen(true);
                           }}
                           className="pressable flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 text-left text-xs font-semibold text-[#142620] hover:bg-[#FAF8F4]"
@@ -539,6 +568,19 @@ export function App() {
           </nav>
 
           <ReportIssueModal open={issueModalOpen} onClose={() => setIssueModalOpen(false)} />
+          <TutorialModal
+            open={tutorialOpen}
+            storeName={user.store_name}
+            onClose={() => {
+              try {
+                localStorage.setItem(`tindahan_tutorial_seen_${user.id}`, '1');
+              } catch {
+                // Ignore storage access errors
+              }
+              setTutorialOpen(false);
+            }}
+            onNavigate={(tab) => setActiveTab(tab)}
+          />
           <PlanModal
             user={user}
             open={
