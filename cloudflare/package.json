@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
+    "dev:local": "wrangler dev --local --port 8787",
+    "db:init:local": "wrangler d1 execute tindahan-pos-db --local --file=./schema.sql",
     "deploy": "wrangler deploy"
   },
   "dependencies": {

@@ -1,41 +1,75 @@
-# TindahanPOS — Sari-Sari Store Inventory & Phone Scanner
+# TindahanPOS — Sari-Sari Store SaaS POS, Inventory & Phone Scanner
 
-A mobile-first, full-stack inventory and Point-of-Sale (POS) web application built for sari-sari stores, using your phone's camera as a barcode/QR scanner.
+A mobile-first, multi-tenant SaaS inventory, Point-of-Sale (POS), and *utang* ledger built for Philippine sari-sari stores, using your phone camera as a barcode/QR scanner.
+
+> See [MEMORY.md](./MEMORY.md) for full architecture, database schema, security rules, and deployment details.
 
 ## Features
-- **Phone Camera Barcode & QR Scanner** (`html5-qrcode`): Scan manufacturer barcodes (EAN-13, UPC, Code-128) or custom QR codes at checkout, when adding products, or when restocking. Includes manual entry and photo-upload fallbacks.
-- **POS / Quick Checkout**: Fast item search, category filters, basket management, Cash payment with quick peso bills & *sukli* (change) calculation, or **Utang (Listahan)** checkout.
-- **Inventory Management**: Full product CRUD, stock-in / deduction / adjustment, low-stock and out-of-stock alerts, and automatic QR code generation for unbarcoded (*tingi*) items.
-- **Utang (Customer Credit) Tracker**: Track unpaid and partial *utang*, record partial or full *bayad* (payments), and add manual *utang* entries.
-- **QR Label Generator**: Generate and print QR code labels for *tingi* items (repacked sugar, cooking oil, ice, candies, jars).
-- **Dashboard & Sales History**: Daily sales, estimated profit, active *utang* total, and transaction logs.
+- **Phone Camera Barcode & QR Scanner** (`html5-qrcode`): Scan retail barcodes or custom QR stickers with manual entry and photo-upload fallbacks.
+- **Fast POS & Checkout**: `×1/×2/×5/×10` multipliers, **Cash** (*sukli* calculator + quick peso bills), **GCash**, **Maya** (with reference #), and **Utang (*Listahan*)**.
+- **Offline POS Queue**: Saves sales locally in `localStorage` when offline and syncs automatically when back online.
+- **Services & Expenses (*Gastos*)**: Track **E-Load**, **GCash Cash-In/Out** fees, and store expenses for **True Net Profit** and **End-of-Day Cash Drawer Summary**.
+- **Inventory & Expiry Alerts**: Low-stock alerts, 14-day **Expiring Soon** / **Expired** badges, QR label printing for *tingi* items, and 1-click CSV exports.
+- **Multi-Tenant SaaS & Admin Portal**: Email registration, admin activation (`martinezcederic@gmail.com`), 7-day free trial / ₱99 mo / ₱5,000 lifetime plans, password reset codes, and client issue reporting.
+- **Installable PWA**: Works on Android, iOS, and Desktop with offline app shell caching.
 
-## Running Locally
+---
 
-### 1. Start the Backend Server (port 3001)
-```bash
-cd server
-npm install
-npm start
-```
-The server automatically initializes and seeds the SQLite database at `server/data/sari_sari.db`.
+## Run Locally on Any Device (Windows, macOS, Linux)
 
-### 2. Start the Frontend Dev Server (port 5173) — or serve the built app
-In development:
+### Prerequisites
+- **Node.js 20+** and **npm**
+- **Git**
+
+### 1. Clone & Install Dependencies
 ```bash
-cd client
-npm install
-npm run dev
+git clone https://github.com/akosicedzkii/tindahan-pos.git
+cd tindahan-pos
+
+cd client && npm install
+cd ../cloudflare && npm install
 ```
-Or in production (single server on port `3001`):
+
+### 2. Initialize Local D1 Database
 ```bash
-cd client && npm run build
-cd ../server && npm start
+cd cloudflare
+npm run db:init:local
 ```
-Then open `http://localhost:3001`.
+
+### 3. Build Frontend & Run Unified Local Server (Recommended)
+```bash
+# Build React/Vite frontend into client/dist
+cd ../client
+npm run build
+
+# Start local Cloudflare Worker + D1 + Static Assets on http://localhost:8787
+cd ../cloudflare
+npm run dev:local
+```
+Open **http://localhost:8787** in your browser.
+
+### 4. Hot-Reload Development Mode (Optional)
+Run two terminals:
+- **Terminal 1 (Worker + Local D1 on port 8787):**
+  ```bash
+  cd cloudflare && npm run dev:local
+  ```
+- **Terminal 2 (Vite Dev Server on port 5173, proxies `/api` to `8787`):**
+  ```bash
+  cd client && npm run dev
+  ```
+Open **http://localhost:5173**.
+
+### 5. First Local Admin / Store Account
+- Register `martinezcederic@gmail.com` in the UI to automatically create an active **Admin** account, or activate any local test user directly in local D1:
+  ```bash
+  cd cloudflare
+  npx wrangler d1 execute tindahan-pos-db --local --command "UPDATE users SET is_active = 1;"
+  ```
+
+---
 
 ## Using Your Phone as a Barcode/QR Scanner on Wi-Fi
-Mobile browsers require **HTTPS** (or `localhost`) to allow camera access (`getUserMedia`).
-- If you open the app on your phone via a local IP (e.g., `http://192.168.1.10:3001`), the browser will block the live camera unless served over HTTPS.
-- To enable live camera scanning on your phone over Wi-Fi, expose port `3001` (or `5173`) using an HTTPS tunnel such as `cloudflared tunnel --url http://localhost:3001` or `ngrok http 3001`, or configure local TLS with `mkcert`.
-- You can also use the **Manual Barcode Entry** or **Scan from Photo** options inside the scanner dialog at any time.
+Mobile browsers require **HTTPS** (or `localhost`) for camera access (`getUserMedia`):
+- To scan with your phone camera over Wi-Fi against your local server, expose port `8787` with `cloudflared tunnel --url http://localhost:8787` or `ngrok http 8787`.
+- You can also use **Manual Barcode Entry** or **Scan from Photo** inside the scanner at any time.
