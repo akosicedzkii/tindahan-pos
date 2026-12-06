@@ -473,6 +473,29 @@ export function AdminView() {
                         <p className="tabular-nums mt-1 text-[11px] text-[#7C8B85]">
                           {u.product_count} products · {u.sale_count} sales · Joined {u.created_at.slice(0, 10)}
                         </p>
+                        {(u.plan === 'monthly' || u.plan === 'lifetime') && (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]">
+                            <span
+                              className={`rounded-md px-2 py-0.5 font-bold ${
+                                u.plan_verified
+                                  ? 'bg-[#ECFDF5] text-[#0D7A5F]'
+                                  : 'bg-amber-50 text-[#C25E00]'
+                              }`}
+                            >
+                              {u.plan_verified ? 'Payment Verified' : 'Payment Unverified'}
+                            </span>
+                            {u.plan_payment_ref && (
+                              <span className="font-mono text-[#5A6B64]">
+                                Ref: {u.plan_payment_ref}
+                              </span>
+                            )}
+                            {u.plan === 'monthly' && u.plan_expires_at && (
+                              <span className="text-[#5A6B64]">
+                                Renews {u.plan_expires_at.slice(0, 10)}
+                              </span>
+                            )}
+                          </div>
+                        )}
                         {u.active_reset_code && (
                           <div className="mt-2 inline-flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs">
                             <span className="text-[#C25E00]">Reset code:</span>
@@ -496,6 +519,21 @@ export function AdminView() {
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
+                        {!isAdmin &&
+                          (u.plan === 'monthly' || u.plan === 'lifetime') &&
+                          !u.plan_verified && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await api.admin.verifyPlan(u.id);
+                                loadAll();
+                              }}
+                              className="pressable inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#007DFE] px-3.5 text-xs font-bold text-white hover:bg-blue-700"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              Verify Payment
+                            </button>
+                          )}
                         {!isAdmin && (
                           <button
                             type="button"

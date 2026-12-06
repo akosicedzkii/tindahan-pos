@@ -1,4 +1,13 @@
-import { Component, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
+import {
+  Component,
+  Suspense,
+  lazy,
+  useEffect,
+  useRef,
+  useState,
+  type ErrorInfo,
+  type ReactNode,
+} from 'react';
 import { MotionConfig } from 'motion/react';
 import {
   LayoutDashboard,
@@ -25,16 +34,31 @@ import type { AuthUser, Product } from './types';
 import { BrandLogo } from './components/BrandLogo';
 import { AuthView } from './components/AuthView';
 import { LandingView } from './components/LandingView';
-import { AdminView } from './components/AdminView';
 import { ReportIssueModal } from './components/ReportIssueModal';
 import { PlanModal } from './components/PlanModal';
 import { DashboardView } from './components/DashboardView';
-import { PosView } from './components/PosView';
-import { InventoryView } from './components/InventoryView';
-import { UtangView } from './components/UtangView';
-import { QrLabelsView } from './components/QrLabelsView';
-import { SalesHistoryView } from './components/SalesHistoryView';
-import { ServicesView } from './components/ServicesView';
+
+const AdminView = lazy(() =>
+  import('./components/AdminView').then((m) => ({ default: m.AdminView }))
+);
+const PosView = lazy(() =>
+  import('./components/PosView').then((m) => ({ default: m.PosView }))
+);
+const InventoryView = lazy(() =>
+  import('./components/InventoryView').then((m) => ({ default: m.InventoryView }))
+);
+const UtangView = lazy(() =>
+  import('./components/UtangView').then((m) => ({ default: m.UtangView }))
+);
+const QrLabelsView = lazy(() =>
+  import('./components/QrLabelsView').then((m) => ({ default: m.QrLabelsView }))
+);
+const SalesHistoryView = lazy(() =>
+  import('./components/SalesHistoryView').then((m) => ({ default: m.SalesHistoryView }))
+);
+const ServicesView = lazy(() =>
+  import('./components/ServicesView').then((m) => ({ default: m.ServicesView }))
+);
 
 type TabId =
   | 'dashboard'
@@ -448,35 +472,43 @@ export function App() {
               </div>
             )}
 
-            {activeTab === 'dashboard' && (
-              <DashboardView
-                onNavigate={(tab) => setActiveTab(tab)}
-                onQuickRestock={handleQuickRestock}
-                refreshKey={refreshKey}
-              />
-            )}
-            {activeTab === 'pos' && (
-              <PosView onSaleCompleted={bumpRefresh} refreshKey={refreshKey} />
-            )}
-            {activeTab === 'inventory' && (
-              <InventoryView
-                onInventoryChanged={bumpRefresh}
-                refreshKey={refreshKey}
-                externalRestockProduct={restockProduct}
-                onClearExternalRestock={() => setRestockProduct(null)}
-              />
-            )}
-            {activeTab === 'utang' && (
-              <UtangView onUtangChanged={bumpRefresh} refreshKey={refreshKey} />
-            )}
-            {activeTab === 'services' && (
-              <ServicesView refreshKey={refreshKey} onDataChanged={bumpRefresh} />
-            )}
-            {activeTab === 'labels' && <QrLabelsView refreshKey={refreshKey} />}
-            {activeTab === 'history' && (
-              <SalesHistoryView refreshKey={refreshKey} onSalesChanged={bumpRefresh} />
-            )}
-            {activeTab === 'admin' && user.is_admin && <AdminView />}
+            <Suspense
+              fallback={
+                <div className="py-12 text-center text-sm font-medium text-[#5A6B64]">
+                  Loading view...
+                </div>
+              }
+            >
+              {activeTab === 'dashboard' && (
+                <DashboardView
+                  onNavigate={(tab) => setActiveTab(tab)}
+                  onQuickRestock={handleQuickRestock}
+                  refreshKey={refreshKey}
+                />
+              )}
+              {activeTab === 'pos' && (
+                <PosView onSaleCompleted={bumpRefresh} refreshKey={refreshKey} />
+              )}
+              {activeTab === 'inventory' && (
+                <InventoryView
+                  onInventoryChanged={bumpRefresh}
+                  refreshKey={refreshKey}
+                  externalRestockProduct={restockProduct}
+                  onClearExternalRestock={() => setRestockProduct(null)}
+                />
+              )}
+              {activeTab === 'utang' && (
+                <UtangView onUtangChanged={bumpRefresh} refreshKey={refreshKey} />
+              )}
+              {activeTab === 'services' && (
+                <ServicesView refreshKey={refreshKey} onDataChanged={bumpRefresh} />
+              )}
+              {activeTab === 'labels' && <QrLabelsView refreshKey={refreshKey} />}
+              {activeTab === 'history' && (
+                <SalesHistoryView refreshKey={refreshKey} onSalesChanged={bumpRefresh} />
+              )}
+              {activeTab === 'admin' && user.is_admin && <AdminView />}
+            </Suspense>
           </main>
 
           {/* Mobile Bottom Navigation */}

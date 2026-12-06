@@ -19,9 +19,12 @@ import {
   X,
   Smartphone,
   WifiOff,
+  Printer,
+  Share2,
+  Star,
 } from 'lucide-react';
 import { api } from '../api';
-import { enqueueOfflineSale } from '../offlineQueue';
+import { enqueueOfflineSale, getProductsCache, saveProductsCache } from '../offlineQueue';
 import { CATEGORIES, formatPeso, type CartItem, type Product } from '../types';
 import { Modal } from './Modal';
 
@@ -84,18 +87,37 @@ export function PosView({ onSaleCompleted, refreshKey }: PosViewProps) {
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [utangNotes, setUtangNotes] = useState('');
+  const [utangDueDate, setUtangDueDate] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [receiptOpen, setReceiptOpen] = useState(false);
+  const [receiptCopied, setReceiptCopied] = useState(false);
   const [successReceipt, setSuccessReceipt] = useState<{
     id: number;
     total: number;
     change: number;
     paymentType: 'cash' | 'utang' | 'gcash' | 'maya';
+    paymentRef?: string | null;
+    customerName?: string | null;
+    items: { name: string; qty: number; price: number; subtotal: number }[];
     offline?: boolean;
   } | null>(null);
 
   const loadProducts = useCallback(() => {
-    api.getProducts().then(setProducts).catch((e) => setErrorMsg(e.message));
+    api
+      .getProducts()
+      .then((list) => {
+        setProducts(list);
+        saveProductsCache(list);
+      })
+      .catch((e) => {
+        const cached = getProductsCache();
+        if (cached.length > 0) {
+          setProducts(cached);
+        } else {
+          setErrorMsg(e.message);
+        }
+      });
     api
       .getUtang()
       .then((list) => {
@@ -108,6 +130,11 @@ export function PosView({ onSaleCompleted, refreshKey }: PosViewProps) {
     loadProducts();
   }, [loadProducts, refreshKey]);
 
+  const pinnedProducts = useMemo(
+    () => products.filter((p) => p.is_pinned === 1 && p.stock_qty > 0).slice(0, 12),
+    [products]
+  );
+
   const filteredProducts = useMemo(() => {
     return products.filter((p) => {
       const matchCat = category === 'All' || p.category === category;
@@ -116,7 +143,8 @@ export function PosView({ onSaleCompleted, refreshKey }: PosViewProps) {
         !q ||
         p.name.toLowerCase().includes(q) ||
         p.category.toLowerCase().includes(q) ||
-        (p.barcode && p.barcode.toLowerCase().includes(q));
+        (p.barcode && p.barcode.toLowerCase().includes(q)) ||
+        (p.alt_barcodes && p.alt_barcodes.some((b) => b.toLowerCase().includes(q)));
       return matchCat && matchSearch;
     });
   }, [products, category, search]);
@@ -345,6 +373,7 @@ export function PosView({ onSaleCompleted, refreshKey }: PosViewProps) {
     setCustomerName('');
     setCustomerPhone('');
     setUtangNotes('');
+    setUtangDueDate('');
     setCheckoutOpen(true);
   };
 
@@ -353,6 +382,13 @@ export function PosView({ onSaleCompleted, refreshKey }: PosViewProps) {
     if (cart.length === 0) return;
     setSubmitting(true);
     setErrorMsg(null);
+
+    const receiptItems = cart.map((c) => ({
+      name: c.product.name,
+      qty: c.qty,
+      price: c.product.selling_price,
+      subtotal: c.product.selling_price * c.qty,
+    }));
 
     const payload = {
       items: cart.map((c) => ({ product_id: c.product.id, qty: c.qty })),
@@ -365,11 +401,14 @@ export function PosView({ onSaleCompleted, refreshKey }: PosViewProps) {
       customer_name: paymentType === 'utang' ? customerName : undefined,
       customer_phone: paymentType === 'utang' ? customerPhone : undefined,
       notes: paymentType === 'utang' ? utangNotes : undefined,
+      due_date: paymentType === 'utang' && utangDueDate ? utangDueDate : undefined,
     };
 
     const finishOffline = () => {
       enqueueOfflineSale(payload, totalAmount);
       window.dispatchEvent(new Event('offline-queue-updated'));
+      const updatedCache = getProductsCache();
+      if (updatedCache.length > 0) setProducts(updatedCache);
       playFeedback();
       setCart([]);
       setTapMultiplier(1);
@@ -379,6 +418,9 @@ export function PosView({ onSaleCompleted, refreshKey }: PosViewProps) {
         total: totalAmount,
         change: paymentType === 'cash' ? changeAmount : 0,
         paymentType,
+        paymentRef: payload.payment_ref || null,
+        customerName: payload.customer_name || null,
+        items: receiptItems,
         offline: true,
       });
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -402,6 +444,9 @@ export function PosView({ onSaleCompleted, refreshKey }: PosViewProps) {
         total: sale.total_amount,
         change: sale.change_amount,
         paymentType: sale.payment_type,
+        paymentRef: sale.payment_ref || null,
+        customerName: sale.customer_name || null,
+        items: receiptItems,
       });
       loadProducts();
       onSaleCompleted();
@@ -521,7 +566,18 @@ export function PosView({ onSaleCompleted, refreshKey }: PosViewProps) {
                   </p>
                 </div>
               </div>
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="flex flex-wrap shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReceiptCopied(false);
+                    setReceiptOpen(true);
+                  }}
+                  className="pressable inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#DCD7CD] bg-white px-3 text-xs font-semibold text-[#142620]"
+                >
+                  <Printer className="h-3.5 w-3.5 text-[#0D7A5F]" />
+                  Receipt
+                </button>
                 {!successReceipt.offline && (
                   <button
                     type="button"
@@ -559,6 +615,31 @@ export function PosView({ onSaleCompleted, refreshKey }: PosViewProps) {
           >
             {errorMsg}
           </div>
+        )}
+
+        {/* Quick-Tap Tingi Favorites (MVP 3) */}
+        {pinnedProducts.length > 0 && (
+          <section aria-label="Quick Tap Favorites" className="rounded-2xl border border-[#DCD7CD] bg-white p-3">
+            <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-[#142620]">
+              <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
+              Quick Tap (Tingi Favorites)
+            </div>
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {pinnedProducts.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => addToCart(p, tapMultiplier, true)}
+                  className="pressable flex min-w-[112px] shrink-0 flex-col items-start rounded-xl border border-[#DCD7CD] bg-[#FAF8F4] px-3 py-2 text-left hover:border-[#0D7A5F] hover:bg-[#ECFDF5]"
+                >
+                  <span className="w-full truncate text-xs font-bold text-[#142620]">{p.name}</span>
+                  <span className="tabular-nums mt-0.5 text-xs font-extrabold text-[#0D7A5F]">
+                    {formatPeso(p.selling_price)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
         )}
 
         {/* Top Search & Camera Toggle */}
@@ -1229,6 +1310,19 @@ export function PosView({ onSaleCompleted, refreshKey }: PosViewProps) {
                   className="min-h-[48px] w-full rounded-xl border border-[#DCD7CD] px-3.5 text-sm focus:border-[#0D7A5F] focus:outline-none"
                 />
               </div>
+              <div>
+                <label htmlFor="utang-due" className="mb-1 block text-sm font-semibold text-[#142620]">
+                  Due date (Optional)
+                </label>
+                <input
+                  id="utang-due"
+                  name="due_date"
+                  type="date"
+                  value={utangDueDate}
+                  onChange={(e) => setUtangDueDate(e.target.value)}
+                  className="min-h-[48px] w-full rounded-xl border border-[#DCD7CD] px-3.5 text-sm focus:border-[#0D7A5F] focus:outline-none"
+                />
+              </div>
             </div>
           )}
 
@@ -1255,10 +1349,101 @@ export function PosView({ onSaleCompleted, refreshKey }: PosViewProps) {
                 ? 'Saving...'
                 : paymentType === 'cash'
                   ? `Confirm (${formatPeso(totalAmount)})`
-                  : `Record Utang (${formatPeso(totalAmount)})`}
+                  : paymentType === 'utang'
+                    ? `Record Utang (${formatPeso(totalAmount)})`
+                    : `Confirm ${paymentType.toUpperCase()} (${formatPeso(totalAmount)})`}
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Printable / Shareable Receipt Modal (Improvement 3) */}
+      <Modal
+        open={receiptOpen && Boolean(successReceipt)}
+        onClose={() => setReceiptOpen(false)}
+        title={successReceipt ? `Receipt #${successReceipt.id}` : 'Receipt'}
+        maxWidthClass="max-w-sm"
+      >
+        {successReceipt && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-dashed border-[#DCD7CD] bg-[#FAF8F4] p-4 font-mono text-xs text-[#142620]">
+              <p className="text-center text-sm font-extrabold">TindahanPOS Receipt</p>
+              <p className="mt-0.5 text-center text-[11px] text-[#5A6B64]">
+                #{successReceipt.id} · {successReceipt.paymentType.toUpperCase()}
+                {successReceipt.offline ? ' (OFFLINE)' : ''}
+              </p>
+              {successReceipt.customerName && (
+                <p className="mt-1 text-center text-[11px]">Customer: {successReceipt.customerName}</p>
+              )}
+              {successReceipt.paymentRef && (
+                <p className="mt-0.5 text-center text-[11px]">Ref: {successReceipt.paymentRef}</p>
+              )}
+
+              <div className="my-3 border-t border-b border-dashed border-[#DCD7CD] py-2 space-y-1">
+                {successReceipt.items.map((it, idx) => (
+                  <div key={idx} className="flex justify-between gap-2">
+                    <span className="truncate">
+                      {it.qty}x {it.name}
+                    </span>
+                    <span className="shrink-0 tabular-nums">{formatPeso(it.subtotal)}</span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex justify-between text-sm font-extrabold">
+                <span>TOTAL</span>
+                <span className="tabular-nums">{formatPeso(successReceipt.total)}</span>
+              </div>
+              {successReceipt.paymentType === 'cash' && (
+                <div className="mt-1 flex justify-between text-xs text-[#0D7A5F]">
+                  <span>CHANGE (SUKLI)</span>
+                  <span className="tabular-nums font-bold">{formatPeso(successReceipt.change)}</span>
+                </div>
+              )}
+              <p className="mt-3 text-center text-[11px] text-[#5A6B64]">Salamat sa pagbili!</p>
+            </div>
+
+            <div className="no-print grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  const lines = [
+                    `TindahanPOS Receipt #${successReceipt.id} (${successReceipt.paymentType.toUpperCase()})`,
+                    ...successReceipt.items.map(
+                      (i) => `${i.qty}x ${i.name} = ${formatPeso(i.subtotal)}`
+                    ),
+                    `Total: ${formatPeso(successReceipt.total)}`,
+                    ...(successReceipt.paymentType === 'cash'
+                      ? [`Change: ${formatPeso(successReceipt.change)}`]
+                      : []),
+                  ].join('\n');
+                  try {
+                    if (navigator.share) {
+                      await navigator.share({ title: `Receipt #${successReceipt.id}`, text: lines });
+                      return;
+                    }
+                  } catch {
+                    // fall back to clipboard
+                  }
+                  await navigator.clipboard.writeText(lines);
+                  setReceiptCopied(true);
+                }}
+                className="pressable inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#DCD7CD] bg-white px-3 text-xs font-bold text-[#142620]"
+              >
+                <Share2 className="h-4 w-4 text-[#0D7A5F]" />
+                {receiptCopied ? 'Copied!' : 'Copy / Share'}
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="pressable inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#0D7A5F] px-3 text-xs font-bold text-white"
+              >
+                <Printer className="h-4 w-4" />
+                Print
+              </button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

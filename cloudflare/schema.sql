@@ -8,6 +8,9 @@ CREATE TABLE IF NOT EXISTS users (
   plan TEXT CHECK (plan IN ('trial', 'monthly', 'lifetime')),
   plan_selected_at TEXT,
   trial_ends_at TEXT,
+  plan_payment_ref TEXT,
+  plan_expires_at TEXT,
+  plan_verified INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now', '+8 hours'))
 );
 
@@ -38,8 +41,20 @@ CREATE TABLE IF NOT EXISTS products (
   stock_qty INTEGER NOT NULL DEFAULT 0,
   low_stock_threshold INTEGER NOT NULL DEFAULT 5,
   expiry_date TEXT,
+  is_pinned INTEGER NOT NULL DEFAULT 0,
+  parent_product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+  pack_size INTEGER,
   created_at TEXT NOT NULL DEFAULT (datetime('now', '+8 hours')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now', '+8 hours')),
+  UNIQUE(user_id, barcode)
+);
+
+CREATE TABLE IF NOT EXISTS product_barcodes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  barcode TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now', '+8 hours')),
   UNIQUE(user_id, barcode)
 );
 
@@ -80,6 +95,7 @@ CREATE TABLE IF NOT EXISTS utang_records (
   status TEXT NOT NULL DEFAULT 'unpaid' CHECK (status IN ('unpaid', 'partial', 'paid')),
   sale_id INTEGER REFERENCES sales(id) ON DELETE SET NULL,
   notes TEXT,
+  due_date TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now', '+8 hours')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now', '+8 hours'))
 );

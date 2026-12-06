@@ -21,6 +21,7 @@ export function PlanModal({
   onLogout,
 }: PlanModalProps) {
   const [submitting, setSubmitting] = useState<'trial' | 'monthly' | 'lifetime' | null>(null);
+  const [paymentRef, setPaymentRef] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   if (!open) return null;
@@ -31,7 +32,10 @@ export function PlanModal({
     setSubmitting(plan);
     setErrorMsg(null);
     try {
-      const res = await api.auth.selectPlan(plan);
+      const res = await api.auth.selectPlan(
+        plan,
+        plan !== 'trial' ? paymentRef.trim() || undefined : undefined
+      );
       onPlanSelected(res.user);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to save plan');
@@ -92,8 +96,22 @@ export function PlanModal({
           </div>
         )}
 
+        <div className="mt-4 rounded-2xl border border-[#DCD7CD] bg-white p-3.5">
+          <label htmlFor="plan-payment-ref" className="block text-xs font-bold text-[#142620]">
+            GCash / Maya Reference # (for Monthly ₱99 or Lifetime ₱5,000)
+          </label>
+          <input
+            id="plan-payment-ref"
+            type="text"
+            value={paymentRef}
+            onChange={(e) => setPaymentRef(e.target.value)}
+            placeholder="Optional — enter your GCash/Maya Ref # for admin verification"
+            className="mt-1.5 min-h-[42px] w-full rounded-xl border border-[#DCD7CD] px-3 text-sm focus:border-[#0D7A5F] focus:outline-none"
+          />
+        </div>
+
         <div
-          className={`mt-5 grid gap-4 ${
+          className={`mt-4 grid gap-4 ${
             trialAvailable ? 'md:grid-cols-3' : 'md:grid-cols-2'
           }`}
         >

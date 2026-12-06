@@ -8,6 +8,9 @@ export interface AuthUser {
   trial_days_left?: number | null;
   trial_expired?: boolean;
   needs_plan_selection?: boolean;
+  plan_payment_ref?: string | null;
+  plan_expires_at?: string | null;
+  plan_verified?: boolean;
 }
 
 export interface AdminUserRecord {
@@ -18,6 +21,9 @@ export interface AdminUserRecord {
   is_admin: number;
   plan?: 'trial' | 'monthly' | 'lifetime' | null;
   trial_ends_at?: string | null;
+  plan_payment_ref?: string | null;
+  plan_expires_at?: string | null;
+  plan_verified?: number;
   created_at: string;
   product_count: number;
   sale_count: number;
@@ -66,6 +72,7 @@ export interface Product {
   id: number;
   name: string;
   barcode: string | null;
+  alt_barcodes?: string[];
   category: string;
   unit: string;
   cost_price: number;
@@ -73,6 +80,9 @@ export interface Product {
   stock_qty: number;
   low_stock_threshold: number;
   expiry_date?: string | null;
+  is_pinned?: number;
+  parent_product_id?: number | null;
+  pack_size?: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -140,6 +150,7 @@ export interface UtangRecord {
   status: 'unpaid' | 'partial' | 'paid';
   sale_id: number | null;
   notes: string | null;
+  due_date?: string | null;
   created_at: string;
   updated_at: string;
   payments: UtangPayment[];

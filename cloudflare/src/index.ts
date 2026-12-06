@@ -16,6 +16,9 @@ type AuthUser = {
   trial_days_left: number | null;
   trial_expired: boolean;
   needs_plan_selection: boolean;
+  plan_payment_ref: string | null;
+  plan_expires_at: string | null;
+  plan_verified: boolean;
 };
 
 type Variables = {
@@ -32,6 +35,9 @@ function buildAuthUser(row: {
   is_admin: number;
   plan?: string | null;
   trial_ends_at?: string | null;
+  plan_payment_ref?: string | null;
+  plan_expires_at?: string | null;
+  plan_verified?: number | null;
 }): AuthUser {
   const isAdmin = row.is_admin === 1 || row.email === ADMIN_EMAIL;
   if (isAdmin) {
@@ -45,6 +51,9 @@ function buildAuthUser(row: {
       trial_days_left: null,
       trial_expired: false,
       needs_plan_selection: false,
+      plan_payment_ref: null,
+      plan_expires_at: null,
+      plan_verified: true,
     };
   }
 
@@ -54,7 +63,6 @@ function buildAuthUser(row: {
   let trialExpired = false;
 
   if (plan === 'trial' && trialEndsAt) {
-    // D1 stores PH time (UTC+8) in 'YYYY-MM-DD HH:MM:SS'
     const endMs = Date.parse(trialEndsAt.replace(' ', 'T') + 'Z');
     const nowPhMs = Date.now() + 8 * 60 * 60 * 1000;
     const diffMs = endMs - nowPhMs;
@@ -74,6 +82,9 @@ function buildAuthUser(row: {
     trial_days_left: trialDaysLeft,
     trial_expired: trialExpired,
     needs_plan_selection: plan === null,
+    plan_payment_ref: row.plan_payment_ref ?? null,
+    plan_expires_at: row.plan_expires_at ?? null,
+    plan_verified: row.plan_verified === 1,
   };
 }
 
@@ -292,7 +303,7 @@ app.post('/api/auth/login', async (c) => {
     }
 
     const user = await c.env.DB.prepare(
-      'SELECT id, email, store_name, password_hash, is_active, is_admin, plan, trial_ends_at FROM users WHERE email = ?'
+      'SELECT id, email, store_name, password_hash, is_active, is_admin, plan, trial_ends_at, plan_payment_ref, plan_expires_at, plan_verified FROM users WHERE email = ?'
     )
       .bind(email)
       .first<{
@@ -304,6 +315,9 @@ app.post('/api/auth/login', async (c) => {
         is_admin: number;
         plan: string | null;
         trial_ends_at: string | null;
+        plan_payment_ref: string | null;
+        plan_expires_at: string | null;
+        plan_verified: number;
       }>();
 
     if (!user || !(await verifyPassword(password, user.password_hash))) {
@@ -463,7 +477,7 @@ app.get('/api/auth/me', async (c) => {
   if (!token) return c.json({ error: 'Not authenticated' }, 401);
 
   const row = await c.env.DB.prepare(
-    `SELECT u.id, u.email, u.store_name, u.is_active, u.is_admin, u.plan, u.trial_ends_at
+    `SELECT u.id, u.email, u.store_name, u.is_active, u.is_admin, u.plan, u.trial_ends_at, u.plan_payment_ref, u.plan_expires_at, u.plan_verified
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.token = ? AND s.expires_at > datetime('now', '+8 hours')`
@@ -477,6 +491,9 @@ app.get('/api/auth/me', async (c) => {
       is_admin: number;
       plan: string | null;
       trial_ends_at: string | null;
+      plan_payment_ref: string | null;
+      plan_expires_at: string | null;
+      plan_verified: number;
     }>();
 
   if (!row || row.is_active !== 1) return c.json({ error: 'Session expired' }, 401);
@@ -494,7 +511,7 @@ app.post('/api/auth/select-plan', async (c) => {
   if (!token) return c.json({ error: 'Authentication required' }, 401);
 
   const row = await c.env.DB.prepare(
-    `SELECT u.id, u.email, u.store_name, u.is_active, u.is_admin, u.plan, u.trial_ends_at
+    `SELECT u.id, u.email, u.store_name, u.is_active, u.is_admin, u.plan, u.trial_ends_at, u.plan_payment_ref, u.plan_expires_at, u.plan_verified
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.token = ? AND s.expires_at > datetime('now', '+8 hours')`
@@ -508,6 +525,9 @@ app.post('/api/auth/select-plan', async (c) => {
       is_admin: number;
       plan: string | null;
       trial_ends_at: string | null;
+      plan_payment_ref: string | null;
+      plan_expires_at: string | null;
+      plan_verified: number;
     }>();
 
   if (!row || row.is_active !== 1) {
@@ -516,6 +536,7 @@ app.post('/api/auth/select-plan', async (c) => {
 
   const body = await c.req.json().catch(() => ({}));
   const plan = String(body.plan || '').trim();
+  const paymentRef = body.payment_ref ? String(body.payment_ref).trim() : null;
   if (!['trial', 'monthly', 'lifetime'].includes(plan)) {
     return c.json({ error: 'Invalid plan selected' }, 400);
   }
@@ -535,16 +556,22 @@ app.post('/api/auth/select-plan', async (c) => {
     )
       .bind(row.id)
       .run();
+  } else if (plan === 'monthly') {
+    await c.env.DB.prepare(
+      "UPDATE users SET plan = 'monthly', plan_selected_at = datetime('now', '+8 hours'), plan_payment_ref = ?, plan_expires_at = datetime('now', '+8 hours', '+30 days'), plan_verified = 0 WHERE id = ?"
+    )
+      .bind(paymentRef, row.id)
+      .run();
   } else {
     await c.env.DB.prepare(
-      "UPDATE users SET plan = ?, plan_selected_at = datetime('now', '+8 hours') WHERE id = ?"
+      "UPDATE users SET plan = 'lifetime', plan_selected_at = datetime('now', '+8 hours'), plan_payment_ref = ?, plan_expires_at = NULL, plan_verified = 0 WHERE id = ?"
     )
-      .bind(plan, row.id)
+      .bind(paymentRef, row.id)
       .run();
   }
 
   const updated = await c.env.DB.prepare(
-    'SELECT id, email, store_name, is_admin, plan, trial_ends_at FROM users WHERE id = ?'
+    'SELECT id, email, store_name, is_admin, plan, trial_ends_at, plan_payment_ref, plan_expires_at, plan_verified FROM users WHERE id = ?'
   )
     .bind(row.id)
     .first<{
@@ -554,6 +581,9 @@ app.post('/api/auth/select-plan', async (c) => {
       is_admin: number;
       plan: string | null;
       trial_ends_at: string | null;
+      plan_payment_ref: string | null;
+      plan_expires_at: string | null;
+      plan_verified: number;
     }>();
 
   return c.json({ user: buildAuthUser(updated!) });
@@ -596,7 +626,7 @@ async function authMiddleware(
   }
 
   const row = await c.env.DB.prepare(
-    `SELECT u.id, u.email, u.store_name, u.is_active, u.is_admin, u.plan, u.trial_ends_at
+    `SELECT u.id, u.email, u.store_name, u.is_active, u.is_admin, u.plan, u.trial_ends_at, u.plan_payment_ref, u.plan_expires_at, u.plan_verified
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.token = ? AND s.expires_at > datetime('now', '+8 hours')`
@@ -610,6 +640,9 @@ async function authMiddleware(
       is_admin: number;
       plan: string | null;
       trial_ends_at: string | null;
+      plan_payment_ref: string | null;
+      plan_expires_at: string | null;
+      plan_verified: number;
     }>();
 
   if (!row || row.is_active !== 1) {
@@ -816,6 +849,9 @@ app.get('/api/admin/users', async (c) => {
        u.is_admin,
        u.plan,
        u.trial_ends_at,
+       u.plan_payment_ref,
+       u.plan_expires_at,
+       u.plan_verified,
        u.created_at,
        (SELECT COUNT(*) FROM products p WHERE p.user_id = u.id) AS product_count,
        (SELECT COUNT(*) FROM sales s WHERE s.user_id = u.id AND s.status = 'completed') AS sale_count,
@@ -858,6 +894,27 @@ app.post('/api/admin/users/:id/plan', async (c) => {
     )
       .bind(plan, id)
       .run();
+  }
+  return c.json({ ok: true });
+});
+
+app.post('/api/admin/users/:id/verify-plan', async (c) => {
+  const actor = c.get('user');
+  if (!actor.is_admin) return c.json({ error: 'Admin access required' }, 403);
+  const id = Number(c.req.param('id'));
+  const target = await c.env.DB.prepare('SELECT plan FROM users WHERE id = ?')
+    .bind(id)
+    .first<{ plan: string | null }>();
+  if (!target) return c.json({ error: 'User not found' }, 404);
+
+  if (target.plan === 'monthly') {
+    await c.env.DB.prepare(
+      "UPDATE users SET plan_verified = 1, plan_expires_at = datetime('now', '+8 hours', '+30 days') WHERE id = ?"
+    )
+      .bind(id)
+      .run();
+  } else {
+    await c.env.DB.prepare('UPDATE users SET plan_verified = 1 WHERE id = ?').bind(id).run();
   }
   return c.json({ ok: true });
 });
@@ -1271,6 +1328,28 @@ app.get('/api/dashboard', async (c) => {
 });
 
 // Products
+async function attachAltBarcodes(
+  db: D1Database,
+  userId: number,
+  products: Record<string, unknown>[]
+) {
+  if (products.length === 0) return products;
+  const rows = await db
+    .prepare('SELECT product_id, barcode FROM product_barcodes WHERE user_id = ?')
+    .bind(userId)
+    .all<{ product_id: number; barcode: string }>();
+  const map = new Map<number, string[]>();
+  for (const r of rows.results) {
+    const arr = map.get(r.product_id) || [];
+    arr.push(r.barcode);
+    map.set(r.product_id, arr);
+  }
+  return products.map((p) => ({
+    ...p,
+    alt_barcodes: map.get(Number(p.id)) || [],
+  }));
+}
+
 app.get('/api/products', async (c) => {
   const user = c.get('user');
   const search = c.req.query('search') || '';
@@ -1281,8 +1360,10 @@ app.get('/api/products', async (c) => {
   const params: unknown[] = [user.id];
 
   if (search) {
-    conditions.push('(name LIKE ? OR barcode LIKE ?)');
-    params.push(`%${search}%`, `%${search}%`);
+    conditions.push(
+      '(name LIKE ? OR barcode LIKE ? OR id IN (SELECT product_id FROM product_barcodes WHERE user_id = ? AND barcode LIKE ?))'
+    );
+    params.push(`%${search}%`, `%${search}%`, user.id, `%${search}%`);
   }
   if (category && category !== 'All') {
     conditions.push('category = ?');
@@ -1293,22 +1374,35 @@ app.get('/api/products', async (c) => {
   }
 
   const whereClause = `WHERE ${conditions.join(' AND ')}`;
-  const res = await c.env.DB.prepare(`SELECT * FROM products ${whereClause} ORDER BY name ASC`)
+  const res = await c.env.DB.prepare(
+    `SELECT * FROM products ${whereClause} ORDER BY is_pinned DESC, name ASC`
+  )
     .bind(...params)
-    .all();
-  return c.json(res.results);
+    .all<Record<string, unknown>>();
+  const enriched = await attachAltBarcodes(c.env.DB, user.id, res.results);
+  return c.json(enriched);
 });
 
 app.get('/api/products/barcode/:code', async (c) => {
   const user = c.get('user');
   const code = c.req.param('code').trim();
-  const product = await c.env.DB.prepare('SELECT * FROM products WHERE user_id = ? AND barcode = ?')
+  let product = await c.env.DB.prepare('SELECT * FROM products WHERE user_id = ? AND barcode = ?')
     .bind(user.id, code)
-    .first();
+    .first<Record<string, unknown>>();
+  if (!product) {
+    product = await c.env.DB.prepare(
+      `SELECT p.* FROM products p
+       JOIN product_barcodes pb ON pb.product_id = p.id
+       WHERE pb.user_id = ? AND pb.barcode = ?`
+    )
+      .bind(user.id, code)
+      .first<Record<string, unknown>>();
+  }
   if (!product) {
     return c.json({ error: 'Product not found for this barcode/QR code' }, 404);
   }
-  return c.json(product);
+  const [enriched] = await attachAltBarcodes(c.env.DB, user.id, [product]);
+  return c.json(enriched);
 });
 
 app.post('/api/products', async (c) => {
@@ -1318,6 +1412,7 @@ app.post('/api/products', async (c) => {
     const {
       name,
       barcode,
+      alt_barcodes = [],
       category = 'Tingi/Misc',
       unit = 'pcs',
       cost_price = 0,
@@ -1325,6 +1420,9 @@ app.post('/api/products', async (c) => {
       stock_qty = 0,
       low_stock_threshold = 5,
       expiry_date = null,
+      is_pinned = 0,
+      parent_product_id = null,
+      pack_size = null,
     } = body;
 
     if (!name || !String(name).trim()) {
@@ -1333,10 +1431,13 @@ app.post('/api/products', async (c) => {
     const cleanBarcode = barcode && String(barcode).trim() ? String(barcode).trim() : null;
     const cleanExpiry = expiry_date && String(expiry_date).trim() ? String(expiry_date).trim() : null;
     const qty = Math.max(0, Math.floor(Number(stock_qty) || 0));
+    const pinnedVal = is_pinned ? 1 : 0;
+    const parentIdVal = parent_product_id ? Number(parent_product_id) : null;
+    const packSizeVal = pack_size && Number(pack_size) > 0 ? Math.floor(Number(pack_size)) : null;
 
     const res = await c.env.DB.prepare(
-      `INSERT INTO products (user_id, name, barcode, category, unit, cost_price, selling_price, stock_qty, low_stock_threshold, expiry_date)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO products (user_id, name, barcode, category, unit, cost_price, selling_price, stock_qty, low_stock_threshold, expiry_date, is_pinned, parent_product_id, pack_size)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
       .bind(
         user.id,
@@ -1348,11 +1449,32 @@ app.post('/api/products', async (c) => {
         Number(selling_price) || 0,
         qty,
         Math.max(0, Math.floor(Number(low_stock_threshold) || 5)),
-        cleanExpiry
+        cleanExpiry,
+        pinnedVal,
+        parentIdVal,
+        packSizeVal
       )
       .run();
 
     const createdId = res.meta.last_row_id;
+    const cleanAltBarcodes = Array.isArray(alt_barcodes)
+      ? Array.from(
+          new Set(
+            alt_barcodes
+              .map((b) => String(b || '').trim())
+              .filter((b) => b && b !== cleanBarcode)
+          )
+        )
+      : [];
+
+    for (const alt of cleanAltBarcodes) {
+      await c.env.DB.prepare(
+        'INSERT INTO product_barcodes (user_id, product_id, barcode) VALUES (?, ?, ?)'
+      )
+        .bind(user.id, createdId, alt)
+        .run();
+    }
+
     if (qty > 0) {
       await c.env.DB.prepare(
         "INSERT INTO stock_movements (user_id, product_id, type, qty_change, note) VALUES (?, ?, 'in', ?, 'Initial stock')"
@@ -1363,8 +1485,9 @@ app.post('/api/products', async (c) => {
 
     const created = await c.env.DB.prepare('SELECT * FROM products WHERE id = ? AND user_id = ?')
       .bind(createdId, user.id)
-      .first();
-    return c.json(created, 201);
+      .first<Record<string, unknown>>();
+    const [enriched] = await attachAltBarcodes(c.env.DB, user.id, created ? [created] : []);
+    return c.json(enriched || created, 201);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     if (msg.includes('UNIQUE')) {
@@ -1393,6 +1516,19 @@ app.put('/api/products/:id', async (c) => {
     const stock_qty = body.stock_qty ?? existing.stock_qty;
     const low_stock_threshold = body.low_stock_threshold ?? existing.low_stock_threshold;
     const expiry_date = body.expiry_date !== undefined ? body.expiry_date : existing.expiry_date;
+    const is_pinned = body.is_pinned !== undefined ? (body.is_pinned ? 1 : 0) : existing.is_pinned;
+    const parent_product_id =
+      body.parent_product_id !== undefined
+        ? body.parent_product_id
+          ? Number(body.parent_product_id)
+          : null
+        : existing.parent_product_id;
+    const pack_size =
+      body.pack_size !== undefined
+        ? body.pack_size && Number(body.pack_size) > 0
+          ? Math.floor(Number(body.pack_size))
+          : null
+        : existing.pack_size;
 
     if (!String(name).trim()) return c.json({ error: 'Product name is required' }, 400);
     const cleanBarcode = barcode && String(barcode).trim() ? String(barcode).trim() : null;
@@ -1402,7 +1538,8 @@ app.put('/api/products/:id', async (c) => {
     await c.env.DB.prepare(
       `UPDATE products
        SET name = ?, barcode = ?, category = ?, unit = ?, cost_price = ?, selling_price = ?,
-           stock_qty = ?, low_stock_threshold = ?, expiry_date = ?, updated_at = datetime('now', '+8 hours')
+           stock_qty = ?, low_stock_threshold = ?, expiry_date = ?, is_pinned = ?,
+           parent_product_id = ?, pack_size = ?, updated_at = datetime('now', '+8 hours')
        WHERE id = ? AND user_id = ?`
     )
       .bind(
@@ -1415,10 +1552,33 @@ app.put('/api/products/:id', async (c) => {
         newStock,
         Math.max(0, Math.floor(Number(low_stock_threshold) || 0)),
         cleanExpiry,
+        is_pinned,
+        parent_product_id,
+        pack_size,
         id,
         user.id
       )
       .run();
+
+    if (Array.isArray(body.alt_barcodes)) {
+      const cleanAltBarcodes = Array.from(
+        new Set(
+          body.alt_barcodes
+            .map((b: unknown) => String(b || '').trim())
+            .filter((b: string) => b && b !== cleanBarcode)
+        )
+      );
+      await c.env.DB.prepare('DELETE FROM product_barcodes WHERE product_id = ? AND user_id = ?')
+        .bind(id, user.id)
+        .run();
+      for (const alt of cleanAltBarcodes) {
+        await c.env.DB.prepare(
+          'INSERT INTO product_barcodes (user_id, product_id, barcode) VALUES (?, ?, ?)'
+        )
+          .bind(user.id, id, alt)
+          .run();
+      }
+    }
 
     const oldStock = Number(existing.stock_qty) || 0;
     if (newStock !== oldStock) {
@@ -1431,8 +1591,9 @@ app.put('/api/products/:id', async (c) => {
 
     const updated = await c.env.DB.prepare('SELECT * FROM products WHERE id = ? AND user_id = ?')
       .bind(id, user.id)
-      .first();
-    return c.json(updated);
+      .first<Record<string, unknown>>();
+    const [enriched] = await attachAltBarcodes(c.env.DB, user.id, updated ? [updated] : []);
+    return c.json(enriched || updated);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     if (msg.includes('UNIQUE')) {
@@ -1440,6 +1601,47 @@ app.put('/api/products/:id', async (c) => {
     }
     return c.json({ error: msg }, 500);
   }
+});
+
+app.post('/api/products/:id/unpack', async (c) => {
+  const user = c.get('user');
+  const id = Number(c.req.param('id'));
+  const child = await c.env.DB.prepare('SELECT * FROM products WHERE id = ? AND user_id = ?')
+    .bind(id, user.id)
+    .first<{ id: number; name: string; parent_product_id: number | null; pack_size: number | null }>();
+  if (!child) return c.json({ error: 'Product not found' }, 404);
+  if (!child.parent_product_id || !child.pack_size || child.pack_size <= 0) {
+    return c.json({ error: 'No bulk pack configured for this item' }, 400);
+  }
+
+  const parent = await c.env.DB.prepare('SELECT * FROM products WHERE id = ? AND user_id = ?')
+    .bind(child.parent_product_id, user.id)
+    .first<{ id: number; name: string; stock_qty: number }>();
+  if (!parent) return c.json({ error: 'Linked bulk pack product not found' }, 404);
+  if (parent.stock_qty < 1) {
+    return c.json({ error: `Out of stock on ${parent.name}` }, 400);
+  }
+
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      "UPDATE products SET stock_qty = stock_qty - 1, updated_at = datetime('now', '+8 hours') WHERE id = ? AND user_id = ?"
+    ).bind(parent.id, user.id),
+    c.env.DB.prepare(
+      "UPDATE products SET stock_qty = stock_qty + ?, updated_at = datetime('now', '+8 hours') WHERE id = ? AND user_id = ?"
+    ).bind(child.pack_size, child.id, user.id),
+    c.env.DB.prepare(
+      "INSERT INTO stock_movements (user_id, product_id, type, qty_change, note) VALUES (?, ?, 'out', -1, ?)"
+    ).bind(user.id, parent.id, `Unpacked into ${child.name}`),
+    c.env.DB.prepare(
+      "INSERT INTO stock_movements (user_id, product_id, type, qty_change, note) VALUES (?, ?, 'in', ?, ?)"
+    ).bind(user.id, child.id, child.pack_size, `Opened 1 pack of ${parent.name}`),
+  ]);
+
+  const updated = await c.env.DB.prepare('SELECT * FROM products WHERE id = ? AND user_id = ?')
+    .bind(child.id, user.id)
+    .first<Record<string, unknown>>();
+  const [enriched] = await attachAltBarcodes(c.env.DB, user.id, updated ? [updated] : []);
+  return c.json(enriched || updated);
 });
 
 app.delete('/api/products/:id', async (c) => {
@@ -1553,6 +1755,7 @@ app.post('/api/sales', async (c) => {
       customer_name = '',
       customer_phone = '',
       notes = '',
+      due_date = null,
     } = await c.req.json();
 
     if (!Array.isArray(items) || items.length === 0) {
@@ -1665,17 +1868,19 @@ app.post('/api/sales', async (c) => {
     }
 
     if (payment_type === 'utang') {
+      const cleanDue = due_date && String(due_date).trim() ? String(due_date).trim() : null;
       batchStmts.push(
         c.env.DB.prepare(
-          `INSERT INTO utang_records (user_id, customer_name, phone, total_owed, paid_amount, status, sale_id, notes)
-           VALUES (?, ?, ?, ?, 0, 'unpaid', ?, ?)`
+          `INSERT INTO utang_records (user_id, customer_name, phone, total_owed, paid_amount, status, sale_id, notes, due_date)
+           VALUES (?, ?, ?, ?, 0, 'unpaid', ?, ?, ?)`
         ).bind(
           user.id,
           String(customer_name).trim(),
           customer_phone ? String(customer_phone).trim() : null,
           totalAmount,
           saleId,
-          notes ? String(notes).trim() : preparedItems.map((i) => `${i.qty}x ${i.product_name}`).join(', ')
+          notes ? String(notes).trim() : preparedItems.map((i) => `${i.qty}x ${i.product_name}`).join(', '),
+          cleanDue
         )
       );
     }
@@ -1789,7 +1994,7 @@ app.get('/api/utang', async (c) => {
 
 app.post('/api/utang', async (c) => {
   const user = c.get('user');
-  const { customer_name, phone = '', total_owed, notes = '' } = await c.req.json();
+  const { customer_name, phone = '', total_owed, notes = '', due_date = null } = await c.req.json();
   const amount = Number(total_owed);
 
   if (!customer_name || !String(customer_name).trim()) {
@@ -1799,16 +2004,18 @@ app.post('/api/utang', async (c) => {
     return c.json({ error: 'Amount owed must be greater than 0' }, 400);
   }
 
+  const cleanDue = due_date && String(due_date).trim() ? String(due_date).trim() : null;
   const res = await c.env.DB.prepare(
-    `INSERT INTO utang_records (user_id, customer_name, phone, total_owed, paid_amount, status, notes)
-     VALUES (?, ?, ?, ?, 0, 'unpaid', ?)`
+    `INSERT INTO utang_records (user_id, customer_name, phone, total_owed, paid_amount, status, notes, due_date)
+     VALUES (?, ?, ?, ?, 0, 'unpaid', ?, ?)`
   )
     .bind(
       user.id,
       String(customer_name).trim(),
       phone ? String(phone).trim() : null,
       Number(amount.toFixed(2)),
-      notes ? String(notes).trim() : null
+      notes ? String(notes).trim() : null,
+      cleanDue
     )
     .run();
 

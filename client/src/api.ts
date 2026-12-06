@@ -54,10 +54,10 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(body),
       }),
-    selectPlan: (plan: 'trial' | 'monthly' | 'lifetime') =>
+    selectPlan: (plan: 'trial' | 'monthly' | 'lifetime', payment_ref?: string) =>
       request<{ user: AuthUser }>('/api/auth/select-plan', {
         method: 'POST',
-        body: JSON.stringify({ plan }),
+        body: JSON.stringify({ plan, ...(payment_ref ? { payment_ref } : {}) }),
       }),
     logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
     forgotPassword: (email: string) =>
@@ -86,6 +86,8 @@ export const api = {
     getUsers: () => request<AdminUserRecord[]>('/api/admin/users'),
     activateUser: (id: number) =>
       request<{ ok: boolean }>(`/api/admin/users/${id}/activate`, { method: 'POST' }),
+    verifyPlan: (id: number) =>
+      request<{ ok: boolean }>(`/api/admin/users/${id}/verify-plan`, { method: 'POST' }),
     deactivateUser: (id: number) =>
       request<{ ok: boolean }>(`/api/admin/users/${id}/deactivate`, { method: 'POST' }),
     resetUserPassword: (id: number, new_password?: string) =>
@@ -135,6 +137,9 @@ export const api = {
   deleteProduct: (id: number) =>
     request<{ ok: boolean }>(`/api/products/${id}`, { method: 'DELETE' }),
 
+  unpackProduct: (id: number) =>
+    request<Product>(`/api/products/${id}/unpack`, { method: 'POST' }),
+
   adjustStock: (id: number, body: { type: 'in' | 'out' | 'adjustment'; qty: number; note?: string }) =>
     request<Product>(`/api/products/${id}/stock`, { method: 'POST', body: JSON.stringify(body) }),
 
@@ -163,6 +168,7 @@ export const api = {
     customer_name?: string;
     customer_phone?: string;
     notes?: string;
+    due_date?: string;
   }) => request<Sale>('/api/sales', { method: 'POST', body: JSON.stringify(body) }),
 
   getUtang: (params?: { status?: string; search?: string }) => {
@@ -173,8 +179,13 @@ export const api = {
     return request<UtangRecord[]>(`/api/utang${qs ? `?${qs}` : ''}`);
   },
 
-  createUtang: (body: { customer_name: string; phone?: string; total_owed: number; notes?: string }) =>
-    request<UtangRecord>('/api/utang', { method: 'POST', body: JSON.stringify(body) }),
+  createUtang: (body: {
+    customer_name: string;
+    phone?: string;
+    total_owed: number;
+    notes?: string;
+    due_date?: string;
+  }) => request<UtangRecord>('/api/utang', { method: 'POST', body: JSON.stringify(body) }),
 
   payUtang: (id: number, amount: number) =>
     request<UtangRecord>(`/api/utang/${id}/payments`, {

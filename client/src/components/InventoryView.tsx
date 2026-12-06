@@ -9,6 +9,10 @@ import {
   QrCode,
   AlertTriangle,
   CalendarClock,
+  Star,
+  ShoppingCart,
+  PackageOpen,
+  X,
 } from 'lucide-react';
 import { api } from '../api';
 import { CATEGORIES, UNITS, formatPeso, type Product } from '../types';
@@ -37,6 +41,7 @@ interface InventoryViewProps {
 interface ProductFormState {
   name: string;
   barcode: string;
+  alt_barcodes: string[];
   category: string;
   unit: string;
   cost_price: string;
@@ -44,11 +49,15 @@ interface ProductFormState {
   stock_qty: string;
   low_stock_threshold: string;
   expiry_date: string;
+  is_pinned: boolean;
+  parent_product_id: string;
+  pack_size: string;
 }
 
 const emptyForm: ProductFormState = {
   name: '',
   barcode: '',
+  alt_barcodes: [],
   category: 'Tingi/Misc',
   unit: 'pcs',
   cost_price: '',
@@ -56,6 +65,9 @@ const emptyForm: ProductFormState = {
   stock_qty: '0',
   low_stock_threshold: '5',
   expiry_date: '',
+  is_pinned: false,
+  parent_product_id: '',
+  pack_size: '',
 };
 
 export function InventoryView({
@@ -70,6 +82,9 @@ export function InventoryView({
   const [lowStockOnly, setLowStockOnly] = useState(false);
   const [expiringSoonOnly, setExpiringSoonOnly] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [altBarcodeInput, setAltBarcodeInput] = useState('');
+  const [bibilhinOpen, setBibilhinOpen] = useState(false);
+  const [buyQuantities, setBuyQuantities] = useState<Record<number, number>>({});
 
   // Add/Edit modal
   const [formOpen, setFormOpen] = useState(false);
@@ -122,6 +137,7 @@ export function InventoryView({
   const openAddModal = (prefillBarcode = '') => {
     setEditingProduct(null);
     setForm({ ...emptyForm, barcode: prefillBarcode });
+    setAltBarcodeInput('');
     setErrorMsg(null);
     setFormOpen(true);
   };
@@ -131,6 +147,7 @@ export function InventoryView({
     setForm({
       name: p.name,
       barcode: p.barcode || '',
+      alt_barcodes: p.alt_barcodes ? [...p.alt_barcodes] : [],
       category: p.category,
       unit: p.unit,
       cost_price: String(p.cost_price),
@@ -138,7 +155,11 @@ export function InventoryView({
       stock_qty: String(p.stock_qty),
       low_stock_threshold: String(p.low_stock_threshold),
       expiry_date: p.expiry_date || '',
+      is_pinned: Boolean(p.is_pinned),
+      parent_product_id: p.parent_product_id ? String(p.parent_product_id) : '',
+      pack_size: p.pack_size ? String(p.pack_size) : '',
     });
+    setAltBarcodeInput('');
     setErrorMsg(null);
     setFormOpen(true);
   };
@@ -161,6 +182,7 @@ export function InventoryView({
       const payload = {
         name: form.name.trim(),
         barcode: form.barcode.trim() || null,
+        alt_barcodes: form.alt_barcodes,
         category: form.category,
         unit: form.unit,
         cost_price: Number(form.cost_price) || 0,
@@ -168,6 +190,9 @@ export function InventoryView({
         stock_qty: Number(form.stock_qty) || 0,
         low_stock_threshold: Number(form.low_stock_threshold) || 5,
         expiry_date: form.expiry_date.trim() || null,
+        is_pinned: form.is_pinned ? 1 : 0,
+        parent_product_id: form.parent_product_id ? Number(form.parent_product_id) : null,
+        pack_size: form.pack_size ? Number(form.pack_size) : null,
       };
       if (editingProduct) {
         await api.updateProduct(editingProduct.id, payload);
@@ -183,6 +208,21 @@ export function InventoryView({
       setSaving(false);
     }
   };
+
+  const handleUnpack = async (p: Product) => {
+    try {
+      await api.unpackProduct(p.id);
+      loadProducts();
+      onInventoryChanged();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to open bulk pack');
+    }
+  };
+
+  const lowStockList = useMemo(
+    () => products.filter((p) => p.stock_qty <= p.low_stock_threshold),
+    [products]
+  );
 
   const handleDelete = async (p: Product) => {
     if (!confirm(`Delete "${p.name}" from inventory?`)) return;
@@ -258,7 +298,22 @@ export function InventoryView({
           />
         </search>
 
-        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const init: Record<number, number> = {};
+              for (const item of lowStockList) {
+                init[item.id] = Math.max(1, item.low_stock_threshold * 2 - item.stock_qty);
+              }
+              setBuyQuantities(init);
+              setBibilhinOpen(true);
+            }}
+            className="pressable inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border border-[#C25E00]/40 bg-amber-50 px-3 text-xs font-bold text-[#C25E00] sm:px-4 sm:text-sm"
+          >
+            <ShoppingCart className="h-4 w-4 shrink-0" />
+            <span>Bibilhin ({lowStockList.length})</span>
+          </button>
           <button
             type="button"
             onClick={() => setScannerMode('restock')}
@@ -354,6 +409,9 @@ export function InventoryView({
                 <tr key={p.id} className="hover:bg-stone-50/70">
                   <th scope="row" className="px-4 py-3 font-semibold text-stone-900">
                     <div className="flex flex-wrap items-center gap-1.5">
+                      {p.is_pinned === 1 && (
+                        <Star className="h-3.5 w-3.5 shrink-0 fill-amber-400 text-amber-500" />
+                      )}
                       <span>{p.name}</span>
                       {expStatus === 'expired' && (
                         <span className="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-[#B91C1C]">
@@ -372,7 +430,12 @@ export function InventoryView({
                     </div>
                   </th>
                   <td className="px-4 py-3 font-mono text-xs text-stone-600">
-                    {p.barcode || <span className="italic text-stone-400">None</span>}
+                    <div>{p.barcode || <span className="italic text-stone-400">None</span>}</div>
+                    {p.alt_barcodes && p.alt_barcodes.length > 0 && (
+                      <div className="text-[10px] font-sans text-teal-700">
+                        +{p.alt_barcodes.length} alt barcode{p.alt_barcodes.length > 1 ? 's' : ''}
+                      </div>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-stone-600">{formatPeso(p.cost_price)}</td>
                   <td className="px-4 py-3 font-bold text-teal-800">{formatPeso(p.selling_price)}</td>
@@ -391,6 +454,17 @@ export function InventoryView({
                   </td>
                   <td className="px-4 py-3 text-right">
                     <div className="inline-flex items-center gap-1">
+                      {p.parent_product_id && p.pack_size && (
+                        <button
+                          type="button"
+                          onClick={() => handleUnpack(p)}
+                          title={`Open 1 bulk pack (+${p.pack_size} ${p.unit})`}
+                          className="inline-flex h-9 items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 text-xs font-semibold text-teal-800 hover:bg-teal-100"
+                        >
+                          <PackageOpen className="h-3.5 w-3.5" />
+                          +{p.pack_size}
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
@@ -479,7 +553,17 @@ export function InventoryView({
                   Cost {formatPeso(p.cost_price)} ·{' '}
                   <strong className="text-sm text-teal-800">{formatPeso(p.selling_price)}</strong>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {p.parent_product_id && p.pack_size && (
+                    <button
+                      type="button"
+                      onClick={() => handleUnpack(p)}
+                      className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 text-xs font-semibold text-teal-800"
+                    >
+                      <PackageOpen className="h-3.5 w-3.5" />
+                      +{p.pack_size}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -700,6 +784,123 @@ export function InventoryView({
             />
           </div>
 
+          {/* Additional Barcodes (MVP 1) */}
+          <div>
+            <label htmlFor="prod-alt-barcode" className="mb-1 block text-sm font-semibold text-stone-700">
+              Additional Barcodes (optional)
+            </label>
+            <div className="flex gap-2">
+              <input
+                id="prod-alt-barcode"
+                type="text"
+                value={altBarcodeInput}
+                onChange={(e) => setAltBarcodeInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    const code = altBarcodeInput.trim();
+                    if (code && !form.alt_barcodes.includes(code) && code !== form.barcode.trim()) {
+                      setForm({ ...form, alt_barcodes: [...form.alt_barcodes, code] });
+                      setAltBarcodeInput('');
+                    }
+                  }
+                }}
+                placeholder="Add promo/old pack barcode..."
+                className="min-h-[42px] flex-1 rounded-xl border border-stone-300 px-3 text-sm"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const code = altBarcodeInput.trim();
+                  if (code && !form.alt_barcodes.includes(code) && code !== form.barcode.trim()) {
+                    setForm({ ...form, alt_barcodes: [...form.alt_barcodes, code] });
+                    setAltBarcodeInput('');
+                  }
+                }}
+                className="min-h-[42px] rounded-xl border border-stone-300 bg-stone-50 px-3 text-xs font-bold text-stone-700"
+              >
+                Add
+              </button>
+            </div>
+            {form.alt_barcodes.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {form.alt_barcodes.map((code) => (
+                  <span
+                    key={code}
+                    className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-2.5 py-1 font-mono text-xs font-semibold text-teal-800"
+                  >
+                    {code}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setForm({
+                          ...form,
+                          alt_barcodes: form.alt_barcodes.filter((c) => c !== code),
+                        })
+                      }
+                      aria-label={`Remove barcode ${code}`}
+                      className="text-teal-700 hover:text-red-600"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Pin to POS Quick-Tap (MVP 3) */}
+          <label className="flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2">
+            <input
+              type="checkbox"
+              checked={form.is_pinned}
+              onChange={(e) => setForm({ ...form, is_pinned: e.target.checked })}
+              className="h-4 w-4 accent-teal-700"
+            />
+            <span className="text-sm font-semibold text-stone-800">
+              Pin to POS Quick-Tap (for unbarcoded / tingi favorites)
+            </span>
+          </label>
+
+          {/* Bulk Pack Conversion (MVP 5) */}
+          <div className="grid grid-cols-1 gap-3 rounded-xl border border-stone-200 bg-stone-50 p-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="prod-parent" className="mb-1 block text-xs font-semibold text-stone-700">
+                Unpack From Bulk Item (optional)
+              </label>
+              <select
+                id="prod-parent"
+                value={form.parent_product_id}
+                onChange={(e) => setForm({ ...form, parent_product_id: e.target.value })}
+                className="min-h-[42px] w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs"
+              >
+                <option value="">None</option>
+                {products
+                  .filter((p) => !editingProduct || p.id !== editingProduct.id)
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.stock_qty} {p.unit})
+                    </option>
+                  ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="prod-pack-size" className="mb-1 block text-xs font-semibold text-stone-700">
+                Pieces per Pack
+              </label>
+              <input
+                id="prod-pack-size"
+                type="number"
+                min="1"
+                inputMode="numeric"
+                value={form.pack_size}
+                onChange={(e) => setForm({ ...form, pack_size: e.target.value })}
+                placeholder="e.g. 24"
+                className="min-h-[42px] w-full rounded-xl border border-stone-300 bg-white px-3 text-xs"
+              />
+            </div>
+          </div>
+
           <button
             type="submit"
             disabled={saving}
@@ -789,6 +990,84 @@ export function InventoryView({
               {saving ? 'Updating...' : 'Confirm Stock Update'}
             </button>
           </form>
+        )}
+      </Modal>
+
+      {/* Bibilhin / Restock Shopping List Modal (MVP 4) */}
+      <Modal
+        open={bibilhinOpen}
+        onClose={() => setBibilhinOpen(false)}
+        title={`Restock List (Bibilhin · ${lowStockList.length} items)`}
+        maxWidthClass="max-w-lg"
+      >
+        {lowStockList.length === 0 ? (
+          <p className="py-6 text-center text-sm text-stone-600">
+            All products have sufficient stock!
+          </p>
+        ) : (
+          <div className="space-y-4">
+            <div className="max-h-80 space-y-2 overflow-y-auto pr-1">
+              {lowStockList.map((item) => {
+                const buyQty = buyQuantities[item.id] ?? 1;
+                return (
+                  <div
+                    key={item.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-stone-50 p-3"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-bold text-stone-900">{item.name}</p>
+                      <p className="text-xs text-stone-500">
+                        Left: {item.stock_qty} {item.unit} · Cost {formatPeso(item.cost_price)}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={1}
+                        inputMode="numeric"
+                        aria-label={`Buy quantity for ${item.name}`}
+                        value={buyQty}
+                        onChange={(e) =>
+                          setBuyQuantities({
+                            ...buyQuantities,
+                            [item.id]: Math.max(1, Number(e.target.value) || 1),
+                          })
+                        }
+                        className="w-16 rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-center text-xs font-bold"
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await api.adjustStock(item.id, {
+                            type: 'in',
+                            qty: buyQty,
+                            note: 'Bibilhin restock',
+                          });
+                          loadProducts();
+                          onInventoryChanged();
+                        }}
+                        className="min-h-[34px] rounded-lg bg-teal-700 px-3 text-xs font-bold text-white hover:bg-teal-800"
+                      >
+                        Bought
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm">
+              <span className="font-semibold text-stone-800">Estimated Market Budget</span>
+              <strong className="tabular-nums text-lg font-extrabold text-amber-800">
+                {formatPeso(
+                  lowStockList.reduce(
+                    (sum, item) => sum + item.cost_price * (buyQuantities[item.id] ?? 1),
+                    0
+                  )
+                )}
+              </strong>
+            </div>
+          </div>
         )}
       </Modal>
 

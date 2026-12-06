@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { BookOpen, Plus, Search, Banknote, Trash2 } from 'lucide-react';
+import { BookOpen, Plus, Search, Banknote, Trash2, Share2, CalendarClock } from 'lucide-react';
 import { api } from '../api';
 import { formatPeso, type UtangRecord } from '../types';
 import { Modal } from './Modal';
@@ -14,6 +14,7 @@ export function UtangView({ onUtangChanged, refreshKey }: UtangViewProps) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'unpaid' | 'partial' | 'paid'>('all');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [copiedReminderId, setCopiedReminderId] = useState<number | null>(null);
 
   // Payment modal
   const [payTarget, setPayTarget] = useState<UtangRecord | null>(null);
@@ -26,6 +27,7 @@ export function UtangView({ onUtangChanged, refreshKey }: UtangViewProps) {
   const [newPhone, setNewPhone] = useState('');
   const [newAmount, setNewAmount] = useState('');
   const [newNotes, setNewNotes] = useState('');
+  const [newDueDate, setNewDueDate] = useState('');
 
   const loadUtang = useCallback(() => {
     api.getUtang().then(setRecords).catch((e) => setErrorMsg(e.message));
@@ -79,18 +81,40 @@ export function UtangView({ onUtangChanged, refreshKey }: UtangViewProps) {
         phone: newPhone,
         total_owed: Number(newAmount),
         notes: newNotes,
+        due_date: newDueDate || undefined,
       });
       setAddOpen(false);
       setNewCustomer('');
       setNewPhone('');
       setNewAmount('');
       setNewNotes('');
+      setNewDueDate('');
       loadUtang();
       onUtangChanged();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to create utang');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleSendReminder = async (r: UtangRecord) => {
+    const duePart = r.due_date ? ` (due ${r.due_date})` : '';
+    const text = `Hi ${r.customer_name}, gentle reminder lang po for your remaining utang balance of ${formatPeso(r.balance)}${duePart}. Salamat po!`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: 'Utang Reminder', text });
+        return;
+      }
+    } catch {
+      // fall through to clipboard if share cancelled/unsupported
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedReminderId(r.id);
+      setTimeout(() => setCopiedReminderId((id) => (id === r.id ? null : id)), 2500);
+    } catch {
+      // ignore clipboard errors
     }
   };
 
@@ -179,77 +203,98 @@ export function UtangView({ onUtangChanged, refreshKey }: UtangViewProps) {
         </div>
       ) : (
         <div className="space-y-3">
-          {filtered.map((r) => (
-            <div key={r.id} className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-base font-bold text-stone-900">{r.customer_name}</h3>
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-xs font-bold uppercase ${
-                        r.status === 'paid'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : r.status === 'partial'
-                            ? 'bg-amber-100 text-amber-800'
-                            : 'bg-red-100 text-red-800'
-                      }`}
-                    >
-                      {r.status}
-                    </span>
-                  </div>
-                  {r.notes && <p className="mt-1 text-sm text-stone-600">{r.notes}</p>}
-                  <p className="mt-1 text-xs text-stone-400">
-                    Recorded: {r.created_at}
-                    {r.phone ? ` · ${r.phone}` : ''}
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-3">
-                  <div className="text-left sm:text-right">
-                    <p className="text-xs text-stone-500">
-                      Owed: {formatPeso(r.total_owed)} · Paid: {formatPeso(r.paid_amount)}
+          {filtered.map((r) => {
+            const todayIso = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+            const isOverdue = Boolean(r.status !== 'paid' && r.due_date && r.due_date < todayIso);
+            return (
+              <div key={r.id} className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-base font-bold text-stone-900">{r.customer_name}</h3>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-xs font-bold uppercase ${
+                          r.status === 'paid'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : r.status === 'partial'
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-red-100 text-red-800'
+                        }`}
+                      >
+                        {r.status}
+                      </span>
+                      {isOverdue && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-red-600 px-2.5 py-0.5 text-[11px] font-bold uppercase text-white">
+                          <CalendarClock className="h-3 w-3" />
+                          Overdue
+                        </span>
+                      )}
+                    </div>
+                    {r.notes && <p className="mt-1 text-sm text-stone-600">{r.notes}</p>}
+                    <p className="mt-1 text-xs text-stone-400">
+                      Recorded: {r.created_at}
+                      {r.due_date ? ` · Due: ${r.due_date}` : ''}
+                      {r.phone ? ` · ${r.phone}` : ''}
                     </p>
-                    <p className="text-lg font-extrabold text-stone-900">
-                      Balance: {formatPeso(r.balance)}
-                    </p>
                   </div>
 
-                  <div className="flex items-center gap-1.5">
-                    {r.status !== 'paid' && (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <div className="text-left sm:text-right">
+                      <p className="text-xs text-stone-500">
+                        Owed: {formatPeso(r.total_owed)} · Paid: {formatPeso(r.paid_amount)}
+                      </p>
+                      <p className="text-lg font-extrabold text-stone-900">
+                        Balance: {formatPeso(r.balance)}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {r.status !== 'paid' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleSendReminder(r)}
+                            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 text-xs font-semibold text-stone-700 hover:bg-stone-50"
+                          >
+                            <Share2 className="h-3.5 w-3.5 text-teal-700" />
+                            {copiedReminderId === r.id ? 'Copied!' : 'Remind'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPayTarget(r);
+                              setPayAmount(String(r.balance));
+                            }}
+                            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 text-xs font-bold text-white hover:bg-teal-800"
+                          >
+                            <Banknote className="h-4 w-4" />
+                            Bayad
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
-                        onClick={() => {
-                          setPayTarget(r);
-                          setPayAmount(String(r.balance));
-                        }}
-                        className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 text-xs font-bold text-white hover:bg-teal-800"
+                        onClick={() => handleDelete(r)}
+                        aria-label={`Delete ${r.customer_name}`}
+                        className="inline-flex h-[42px] w-[42px] items-center justify-center rounded-xl border border-stone-200 text-stone-400 hover:bg-red-50 hover:text-red-600"
                       >
-                        <Banknote className="h-4 w-4" />
-                        Bayad
+                        <Trash2 className="h-4 w-4" />
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(r)}
-                      aria-label={`Delete ${r.customer_name}`}
-                      className="inline-flex h-[42px] w-[42px] items-center justify-center rounded-xl border border-stone-200 text-stone-400 hover:bg-red-50 hover:text-red-600"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              {r.payments.length > 0 && (
-                <div className="mt-3 border-t border-stone-100 pt-2.5 text-xs text-stone-500">
-                  Payments:{' '}
-                  {r.payments
-                    .map((p) => `${formatPeso(p.amount)} (${p.created_at.slice(0, 10)})`)
-                    .join(' · ')}
-                </div>
-              )}
-            </div>
-          ))}
+                {r.payments.length > 0 && (
+                  <div className="mt-3 border-t border-stone-100 pt-2.5 text-xs text-stone-500">
+                    Payments:{' '}
+                    {r.payments
+                      .map((p) => `${formatPeso(p.amount)} (${p.created_at.slice(0, 10)})`)
+                      .join(' · ')}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -363,6 +408,19 @@ export function UtangView({ onUtangChanged, refreshKey }: UtangViewProps) {
               value={newNotes}
               onChange={(e) => setNewNotes(e.target.value)}
               placeholder="e.g. 2x Coke Mismo, 1x Load"
+              className="min-h-[48px] w-full rounded-xl border border-stone-300 px-3.5 text-sm"
+            />
+          </div>
+          <div>
+            <label htmlFor="manual-due" className="mb-1 block text-sm font-semibold text-stone-700">
+              Due Date (Optional)
+            </label>
+            <input
+              id="manual-due"
+              name="due_date"
+              type="date"
+              value={newDueDate}
+              onChange={(e) => setNewDueDate(e.target.value)}
               className="min-h-[48px] w-full rounded-xl border border-stone-300 px-3.5 text-sm"
             />
           </div>
